@@ -25,6 +25,8 @@ Version 0.4.0 is a rewrite with a new API (`assign`); 0.3.0 and earlier used
 
 ## How it works
 
+![ShuffleSnap solves small exact assignment problems in strided, shifted windows, and shrinks the stride from coarse to fine](https://raw.githubusercontent.com/kylemcdonald/shufflesnap/main/docs/how-it-works.svg)
+
 The algorithm is a coarse-to-fine local search, loosely inspired by Shellsort:
 
 1. **Random start.** Points are placed in random cells (a seeded permutation).

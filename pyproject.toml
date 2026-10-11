@@ -34,7 +34,7 @@ minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
 wheel.packages = ["src/shufflesnap"]
 cmake.build-type = "Release"
-sdist.exclude = ["build", "dev_build.sh", ".github"]
+sdist.exclude = ["build", "dev_build.sh", ".github", "docs"]
 
 [tool.cibuildwheel]
 build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
