@@ -95,7 +95,9 @@ def test_time_budget():
     res = ss.assign(P, time_budget=0.05, threads=1)
     ss.validate_assignment(res.cell, len(P), res.grid)
     assert not res.finished
-    assert res.timings["total_s"] < 0.5
+    # a full run takes several seconds on one thread; the bound is loose because shared CI
+    # runners are slow (0.54 s was measured on macos-15-intel)
+    assert res.timings["total_s"] < 2.0
 
 
 def test_zero_budget_returns_start_and_invalid_budgets_are_rejected():
