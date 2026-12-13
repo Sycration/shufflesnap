@@ -1,7 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-13)
 
+- `shufflesnap.exact` has a new solver and no longer needs OR-Tools or SciPy; it works with
+  the base install (the `exact` extra is kept, empty). `solve_certified` keeps its arguments
+  and result keys, and `assign(exact=True)` is unchanged. It is 18 to 92 times faster on the
+  30 benchmark instances with 100k points (median 63 times: 1.9 s instead of 166 s; uniform
+  0.6 s instead of 23 s), and at 1M uniform points it takes 18 s and 0.3 GB instead of 11 min
+  and 4.2 GiB. 10M uniform points are certified in 344 s with 3.4 GB. All 276 optima stored
+  for the paper are reproduced to within 3e-10 of their cost. What changed:
+  - starting cell potentials come from one Poisson solve on the ShuffleSnap displacement
+    field (`exact.displacement_potential`);
+  - the candidate arcs are solved by a compiled epsilon-scaling auction in real arithmetic
+    instead of OR-Tools' integer min-cost flow; surplus cells are handled inside the auction;
+  - after a pricing pass, points that gain a better arc are re-placed by shortest augmenting
+    paths instead of re-solving everything, and later pricing passes visit only the points
+    that were touched;
+  - the pricing pass is a branch and bound over a quadtree with a plane bound per node
+    instead of a scan over 16 x 16 blocks. It finds the same exact minimum; the pricing
+    passes of a solve with 1M clustered points take 0.7 s instead of 25 s. `block` is now
+    the leaf size and defaults to 8;
+  - the certificate is the same global Lagrangian bound. `tolerance` is now
+    `rel_gap * cost` (or the rounding error of the bound when that is larger) instead of
+    `max(rel_gap * cost, 4 N / S)` with the integer scale `S`;
+  - per-round statistics changed: `step`, `bids`, `paths`, `pops`, `priced` and `t_solve`
+    replace `scale`, `t_mcf` and `t_spfa`. `exact.candidate_edges` and the `_core.spfa`
+    kernel are gone; `_core.Auction` and `_core.dual_prices` are new. `max_rounds` defaults
+    to 200 (rounds are cheap now), and `exact_time_limit` is checked inside the solve, not
+    only between rounds.
 - `shufflesnap.reference` rewritten to read more easily (about 55 lines of code instead of 70):
   a window is now the group of cells that share a residue class and a tile, and the window
   solve is its own function, `solve_window`. `coarse_stages` is now `schedule`, and `windows`

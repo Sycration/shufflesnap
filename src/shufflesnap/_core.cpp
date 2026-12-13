@@ -28,6 +28,7 @@
 #include <omp.h>
 #endif
 
+#include "_auction.hpp"
 #include "_dual.hpp"
 #include "_lap.hpp"
 
@@ -507,20 +508,73 @@ static nb::ndarray<nb::numpy, T, nb::ndim<1>> to_numpy(std::vector<T>&& vec) {
     return nb::ndarray<nb::numpy, T, nb::ndim<1>>(p->data(), {p->size()}, owner);
 }
 
-// Global Lagrangian lower bound for cell potentials v (see _dual.hpp).
-// Returns (lb, u, argmin, viol_i, viol_j): u[i] = min_j (c_ij - v_j) over ALL usable
-// cells, argmin[i] the minimizing cell, and up to max_viol cells per point whose
-// reduced cost is below that of the point's current cell pos[i] by more than eps.
-static nb::tuple dual_bound(CArr2<double> P, CArr2<int32_t> grid, CArr2<double> C, CArr1<double> v,
-                            CArr1<int32_t> pos, double eps, int max_viol, int block, int threads) {
+// Pricing over ALL usable cells (see _dual.hpp) for the K points sub[0..K) (all points
+// if sub is null): u[t] = min_j (c_ij - v_j) and arg[t] the minimizing cell for the t-th
+// point i, and in (vi, vj) up to max_viol cells per point whose reduced cost is below
+// that of the point's current cell pos[i] by more than eps.
+static void price_points(const Problem& pb, const double* vp, const int32_t* posp, const int32_t* sub, int64_t K,
+                         double eps, int max_viol, int block, int nthreads, std::vector<double>& u,
+                         std::vector<int32_t>& arg, std::vector<int32_t>& vi, std::vector<int32_t>& vj) {
+    u.resize(K);
+    arg.resize(K);
+    double pmax2 = 0.0;
+    for (int64_t t = 0; t < K; ++t) {
+        const int64_t i = sub ? sub[t] : t;
+        pmax2 = std::max(pmax2, pb.P[2 * i] * pb.P[2 * i] + pb.P[2 * i + 1] * pb.P[2 * i + 1]);
+    }
+    const PriceTree tree = build_price_tree(pb.grid, pb.W, pb.H, pb.C, vp, std::max(1, block), pmax2);
+    std::vector<std::vector<int32_t>> tvi(nthreads), tvj(nthreads);
+#pragma omp parallel num_threads(nthreads)
+    {
+        int tid = 0;
+#ifdef _OPENMP
+        tid = omp_get_thread_num();
+#endif
+        std::vector<std::pair<double, int32_t>> viol;
+        std::vector<PriceNode> stack;
+#pragma omp for schedule(dynamic, 256)
+        for (int64_t t = 0; t < K; ++t) {
+            const int64_t i = sub ? sub[t] : t;
+            const double px = pb.P[2 * i], py = pb.P[2 * i + 1];
+            const int32_t o = posp[i];
+            const double dx = px - pb.C[2 * (int64_t)o], dy = py - pb.C[2 * (int64_t)o + 1];
+            const double own = dx * dx + dy * dy - vp[o];
+            viol.clear();
+            PointDual pd;
+            point_min_reduced(tree, pb.grid, pb.C, vp, px, py, own, o, pd, own - eps, max_viol, viol, stack);
+            u[t] = pd.u;
+            arg[t] = pd.arg;
+            for (auto& q : viol) {
+                if (q.second == o) continue;
+                tvi[tid].push_back((int32_t)i);
+                tvj[tid].push_back(q.second);
+            }
+        }
+    }
+    for (int t = 0; t < nthreads; ++t) {
+        vi.insert(vi.end(), tvi[t].begin(), tvi[t].end());
+        vj.insert(vj.end(), tvj[t].begin(), tvj[t].end());
+    }
+}
+
+static Problem pricing_problem(const CArr2<double>& P, const CArr2<int32_t>& grid, const CArr2<double>& C,
+                               const CArr1<double>& v, const CArr1<int32_t>& pos) {
     Problem pb = make_problem(P, grid, C);
     if ((int64_t)v.shape(0) != pb.M || (int64_t)pos.shape(0) != pb.N) throw std::invalid_argument("bad v/pos length");
-    const int nthreads = resolve_threads(threads);
+    for (int64_t i = 0; i < pb.N; ++i)
+        if (pos.data()[i] < 0 || pos.data()[i] >= pb.M) throw std::invalid_argument("pos out of range");
+    return pb;
+}
+
+// Global Lagrangian lower bound for cell potentials v (see _dual.hpp).
+// Returns (lb, u, argmin, viol_i, viol_j) with u, argmin and the violating arcs as in
+// price_points for all points, and lb = sum(u) + sum(v) - (M - N) max(v).
+static nb::tuple dual_bound(CArr2<double> P, CArr2<int32_t> grid, CArr2<double> C, CArr1<double> v,
+                            CArr1<int32_t> pos, double eps, int max_viol, int block, int threads) {
+    Problem pb = pricing_problem(P, grid, C, v, pos);
     const double* vp = v.data();
-    const int32_t* posp = pos.data();
-    std::vector<double> u(pb.N);
-    std::vector<int32_t> arg(pb.N);
-    std::vector<int32_t> vi, vj;
+    std::vector<double> u;
+    std::vector<int32_t> arg, vi, vj;
     double vmax = -INFINITY, vsum = 0.0;
     for (int64_t j = 0; j < pb.M; ++j) {
         vmax = std::max(vmax, vp[j]);
@@ -528,38 +582,7 @@ static nb::tuple dual_bound(CArr2<double> P, CArr2<int32_t> grid, CArr2<double> 
     }
     {
         nb::gil_scoped_release release;
-        BlockIndex bi = build_blocks(pb.grid, pb.W, pb.H, pb.C, vp, std::max(1, block));
-        std::vector<std::vector<int32_t>> tvi(nthreads), tvj(nthreads);
-#pragma omp parallel num_threads(nthreads)
-        {
-            int tid = 0;
-#ifdef _OPENMP
-            tid = omp_get_thread_num();
-#endif
-            std::vector<std::pair<double, int32_t>> viol;
-            std::vector<double> lbs;
-#pragma omp for schedule(dynamic, 256)
-            for (int64_t i = 0; i < pb.N; ++i) {
-                const double px = pb.P[2 * i], py = pb.P[2 * i + 1];
-                const int32_t o = posp[i];
-                const double dx = px - pb.C[2 * (int64_t)o], dy = py - pb.C[2 * (int64_t)o + 1];
-                const double own = dx * dx + dy * dy - vp[o];
-                viol.clear();
-                PointDual pd;
-                point_min_reduced(bi, pb.C, vp, px, py, own, o, pd, own - eps, max_viol, viol, lbs);
-                u[i] = pd.u;
-                arg[i] = pd.arg;
-                for (auto& q : viol) {
-                    if (q.second == o) continue;
-                    tvi[tid].push_back((int32_t)i);
-                    tvj[tid].push_back(q.second);
-                }
-            }
-        }
-        for (int t = 0; t < nthreads; ++t) {
-            vi.insert(vi.end(), tvi[t].begin(), tvi[t].end());
-            vj.insert(vj.end(), tvj[t].begin(), tvj[t].end());
-        }
+        price_points(pb, vp, pos.data(), nullptr, pb.N, eps, max_viol, block, resolve_threads(threads), u, arg, vi, vj);
     }
     // Deterministic summation.
     double usum = 0.0;
@@ -569,36 +592,99 @@ static nb::tuple dual_bound(CArr2<double> P, CArr2<int32_t> grid, CArr2<double> 
                           to_numpy(std::move(vj)));
 }
 
-// Shortest-path potentials on the "cell graph" of a matching: arcs a->b with integer
-// weights.  Returns (ok, d) with d[b] <= d[a] + w for every arc; ok is false if a
-// negative cycle exists (the matching is not optimal on the arc set).
-static nb::tuple spfa(int64_t n, CArr1<int32_t> tail, CArr1<int32_t> head, CArr1<int64_t> w) {
-    const int64_t E = (int64_t)tail.shape(0);
-    if ((int64_t)head.shape(0) != E || (int64_t)w.shape(0) != E) throw std::invalid_argument("arc arrays differ");
-    std::vector<int64_t> start(n + 1, 0);
-    std::vector<int32_t> hd(E);
-    std::vector<int64_t> ww(E);
-    std::vector<int64_t> d;
-    bool ok;
+// The same pricing for the points listed in `subset` only: returns (u, argmin, viol_i, viol_j)
+// with u and argmin in the order of `subset`.
+static nb::tuple dual_prices(CArr2<double> P, CArr2<int32_t> grid, CArr2<double> C, CArr1<double> v,
+                             CArr1<int32_t> pos, CArr1<int32_t> subset, double eps, int max_viol, int block,
+                             int threads) {
+    Problem pb = pricing_problem(P, grid, C, v, pos);
+    const int64_t K = (int64_t)subset.shape(0);
+    for (int64_t t = 0; t < K; ++t)
+        if (subset.data()[t] < 0 || subset.data()[t] >= pb.N) throw std::invalid_argument("subset out of range");
+    std::vector<double> u;
+    std::vector<int32_t> arg, vi, vj;
     {
         nb::gil_scoped_release release;
-        const int32_t* tp = tail.data();
-        const int32_t* hp = head.data();
-        const int64_t* wp = w.data();
-        for (int64_t e = 0; e < E; ++e) {
-            if (tp[e] < 0 || tp[e] >= n || hp[e] < 0 || hp[e] >= n) throw std::invalid_argument("arc out of range");
-            start[tp[e] + 1]++;
-        }
-        for (int64_t a = 0; a < n; ++a) start[a + 1] += start[a];
-        std::vector<int64_t> fill(start.begin(), start.end() - 1);
-        for (int64_t e = 0; e < E; ++e) {
-            const int64_t k = fill[tp[e]]++;
-            hd[k] = hp[e];
-            ww[k] = wp[e];
-        }
-        ok = spfa_potentials(n, start, hd, ww, d);
+        price_points(pb, v.data(), pos.data(), subset.data(), K, eps, max_viol, block, resolve_threads(threads), u, arg,
+                     vi, vj);
     }
-    return nb::make_tuple(ok, to_numpy(std::move(d)));
+    return nb::make_tuple(to_numpy(std::move(u)), to_numpy(std::move(arg)), to_numpy(std::move(vi)),
+                          to_numpy(std::move(vj)));
+}
+
+// Sparse auction state for shufflesnap.exact (see _auction.hpp).  Holds references to P
+// and C so the arrays outlive the kernel's pointers.
+struct AuctionHandle {
+    CArr2<double> P, C;
+    SparseAuction a;
+    int threads = 1;
+};
+
+static void auction_init(AuctionHandle* self, CArr2<double> P, CArr2<int32_t> grid, CArr2<double> C,
+                         CArr1<int32_t> cell0, CArr1<double> v0, double pitch_x, double pitch_y, int k, int radius,
+                         int threads) {
+    Problem pb = make_problem(P, grid, C);
+    if ((int64_t)cell0.shape(0) != pb.N || (int64_t)v0.shape(0) != pb.M)
+        throw std::invalid_argument("cell0 must have length N and v0 length M");
+    if (pb.N > pb.M) throw std::invalid_argument("more points than cells");
+    if (!(pitch_x > 0) || !(pitch_y > 0) || radius < 0) throw std::invalid_argument("bad pitch or radius");
+    const int32_t* c0 = cell0.data();
+    for (int64_t i = 0; i < pb.N; ++i)
+        if (c0[i] < 0 || c0[i] >= pb.M) throw std::invalid_argument("cell0 out of range");
+    // built in a local and moved in at the end, so a throw leaves nothing half-constructed
+    AuctionHandle h;
+    h.P = P;
+    h.C = C;
+    h.threads = resolve_threads(threads);
+    SparseAuction& a = h.a;
+    a.N = pb.N;
+    a.M = pb.M;
+    a.P = pb.P;
+    a.C = pb.C;
+    const int nthreads = h.threads;
+    {
+        nb::gil_scoped_release release;
+        a.start.assign(pb.N + 1, 0);
+        // two passes (count, fill) so the rows can be built in parallel without a buffer per point
+        for (int pass = 0; pass < 2; ++pass) {
+#pragma omp parallel num_threads(nthreads)
+            {
+                std::vector<int32_t> buf;
+                std::vector<std::pair<double, int32_t>> nearest;
+#pragma omp for schedule(static)
+                for (int64_t i = 0; i < pb.N; ++i) {
+                    candidate_row(i, pb.W, pb.H, pb.P, pb.C, pb.grid, c0, pitch_x, pitch_y, k, radius, buf, nearest);
+                    if (pass == 0)
+                        a.start[i + 1] = (int64_t)buf.size();
+                    else
+                        std::copy(buf.begin(), buf.end(), a.adj.begin() + a.start[i]);
+                }
+            }
+            if (pass == 0) {
+                for (int64_t i = 0; i < pb.N; ++i) a.start[i + 1] += a.start[i];
+                a.adj.resize(a.start[pb.N]);
+            }
+        }
+        a.init(c0, v0.data());
+    }
+    new (self) AuctionHandle(std::move(h));
+}
+
+static bool auction_run(AuctionHandle& h, double eps0, double eps_final, double alpha, double time_limit) {
+    if (!(eps_final > 0) || !(eps0 > 0) || !(alpha > 1)) throw std::invalid_argument("need eps > 0 and alpha > 1");
+    nb::gil_scoped_release release;
+    return h.a.run(eps0, eps_final, alpha, time_limit);
+}
+
+static bool auction_repair(AuctionHandle& h, double eps, double time_limit) {
+    if (!(eps > 0)) throw std::invalid_argument("need eps > 0");
+    nb::gil_scoped_release release;
+    return h.a.repair(eps, time_limit);
+}
+
+static int64_t auction_add_arcs(AuctionHandle& h, CArr1<int32_t> vi, CArr1<int32_t> vj) {
+    if (vi.shape(0) != vj.shape(0)) throw std::invalid_argument("arc arrays differ");
+    return h.a.add_arcs(vi.data(), vj.data(), (int64_t)vi.shape(0));
 }
 
 }  // namespace shufflesnap
@@ -616,9 +702,26 @@ NB_MODULE(_core, m) {
     m.def("assignment_cost", &assignment_cost, "P"_a, "C"_a, "pos"_a, "threads"_a = 0);
     m.def("list_windows", &list_windows, "grid"_a, "sx"_a, "sy"_a, "window"_a, "ox"_a, "oy"_a);
     m.def("max_threads", &omp_threads);
+    m.def("dual_prices", &dual_prices, "P"_a, "grid"_a, "C"_a, "v"_a, "pos"_a, "subset"_a, "eps"_a = 0.0,
+          "max_viol"_a = 0, "block"_a = 8, "threads"_a = 0);
     m.def("dual_bound", &dual_bound, "P"_a, "grid"_a, "C"_a, "v"_a, "pos"_a, "eps"_a = 0.0, "max_viol"_a = 0,
-          "block"_a = 16, "threads"_a = 0);
-    m.def("spfa", &spfa, "n"_a, "tail"_a, "head"_a, "w"_a);
+          "block"_a = 8, "threads"_a = 0);
+    nb::class_<AuctionHandle>(m, "Auction")
+        .def("__init__", &auction_init, "P"_a, "grid"_a, "C"_a, "cell0"_a, "v0"_a, "pitch_x"_a, "pitch_y"_a,
+             "k"_a = 12, "radius"_a = 2, "threads"_a = 0)
+        .def("run", &auction_run, "eps0"_a, "eps_final"_a, "alpha"_a = 5.0, "time_limit"_a = -1.0)
+        .def("take_dirty", [](AuctionHandle& h) { return to_numpy(h.a.take_dirty()); })
+        .def("repair", &auction_repair, "eps"_a, "time_limit"_a = -1.0)
+        .def("add_arcs", &auction_add_arcs, "vi"_a, "vj"_a)
+        .def("max_slack", [](AuctionHandle& h) { return h.a.max_slack(h.threads); })
+        .def("cell", [](AuctionHandle& h) {
+            return to_numpy(std::vector<int32_t>(h.a.pcell.begin(), h.a.pcell.begin() + h.a.N));
+        })
+        .def("potentials", [](AuctionHandle& h) { return to_numpy(h.a.potentials()); })
+        .def_prop_ro("bids", [](AuctionHandle& h) { return h.a.bids; })
+        .def_prop_ro("paths", [](AuctionHandle& h) { return h.a.paths; })
+        .def_prop_ro("pops", [](AuctionHandle& h) { return h.a.pops; })
+        .def_prop_ro("n_arcs", [](AuctionHandle& h) { return (int64_t)h.a.adj.size(); });
 #ifdef _OPENMP
     m.attr("has_openmp") = true;
 #else

@@ -289,26 +289,21 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
         Keep a copy of the assignment after every stage (for figures).
     exact : bool
         After ShuffleSnap, solve the assignment exactly with
-        :func:`shufflesnap.exact.solve_certified` (requires ``pip install
-        shufflesnap[exact]``), seeded by the ShuffleSnap result, and fill in
-        ``Result.lower_bound``/``gap``/``certified``.  This can take far longer than
-        ShuffleSnap itself (seconds at 10k points, up to tens of minutes at 100k).
+        :func:`shufflesnap.exact.solve_certified`, started from the ShuffleSnap result,
+        and fill in ``Result.lower_bound``/``gap``/``certified``.  The exact phase runs
+        on one thread (apart from its pricing pass): about 1 to 2 s for 100k points and
+        20 to 60 s for 1M on typical embeddings, much longer for inputs with many
+        identical points.
     exact_time_limit : float, optional
-        Seconds after which the exact phase stops adding candidate edges and returns its
-        best solution with ``certified=False``.  It is checked between rounds, so one
-        long min-cost-flow solve can overrun it.
+        Seconds after which the exact phase stops and returns its last complete
+        assignment (the ShuffleSnap result if it has none yet) with a valid lower
+        bound, usually with ``certified=False``.
     """
     t_start = time.perf_counter()
     if preset not in PRESETS:
         raise ValueError(f"preset must be one of {sorted(PRESETS)}")
     time_budget = _check_budget(time_budget)
     exact_time_limit = _check_budget(exact_time_limit)
-    if exact:
-        try:
-            import ortools  # noqa: F401
-            import scipy  # noqa: F401
-        except ImportError as e:
-            raise ImportError("assign(exact=True) needs OR-Tools and SciPy: pip install shufflesnap[exact]") from e
     cfg = PRESETS[preset]
     window = cfg["window"] if window is None else int(window)
     if schedule is None:

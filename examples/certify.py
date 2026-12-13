@@ -1,4 +1,4 @@
-"""Certify how far a layout is from the optimum (needs `pip install shufflesnap[exact]`)."""
+"""Certify how far a layout is from the optimum."""
 import numpy as np
 
 import shufflesnap as ss

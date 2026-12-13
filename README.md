@@ -17,7 +17,7 @@ res.cost / len(xy)                   # mean squared displacement, in cell units
 ## Install
 
 ```bash
-pip install shufflesnap            # add [exact] for the certified exact solver
+pip install shufflesnap
 ```
 
 Version 0.4.0 is a rewrite with a new API (`assign`); 0.3.0 and earlier used
@@ -100,7 +100,7 @@ parentheses). The full benchmark, including failures, is in the paper repository
 | BSP-OT (64 plans) | 32% | 3.7% | 8.1% | 36% | 2.9 s (0.41 s) |
 | `quality` | 0.44% | <0.001% | 0.001% | 0.020% | 6.7 s (0.53 s) |
 | RasterFairy (upstream) | 45% | 17% | 27% | 425% | 3.0 s |
-| certified exact (`shufflesnap.exact`) | 0 | 0 | 0 | 0 | median 117 s |
+| certified exact (`shufflesnap.exact`) | 0 | 0 | 0 | 0 | median 1.9 s |
 
 At equal time, `fast` and `balanced` are closer to the optimum than BSP-OT with 16 and 64
 plans on 8 and 9 of the 10 benchmark distributions (BSP-OT wins on a near-line and on two
@@ -132,27 +132,53 @@ Costs are measured in the grid frame (one cell pitch = one unit). By default
 box of the usable cell centers. `"fit"` preserves the aspect ratio. `"none"` means the
 points are already in grid units.
 
-## Certified exact solutions (optional)
+## Certified exact solutions
 
-`pip install shufflesnap[exact]` adds `shufflesnap.exact.solve_certified`. It never
-builds the dense N × M matrix; instead it alternates three steps until a Lagrangian
-lower bound computed over **all** cells meets the primal cost:
-
-1. an exact min-cost-flow solve (OR-Tools) on sparse candidate edges;
-2. integer shortest-path cell potentials;
-3. a global pricing pass that adds any violating edges.
+`shufflesnap.exact.solve_certified` returns an optimal assignment together with a proof
+of optimality: a lower bound, computed over **all** cells, that meets the cost. It needs
+nothing beyond NumPy, never builds the dense N × M matrix, and starts from a ShuffleSnap
+result:
 
 ```python
 res = ss.assign(xy, exact=True)      # ShuffleSnap, then the certified exact solve
 res.cost, res.lower_bound, res.gap, res.certified
 ```
 
-The ShuffleSnap result only chooses the candidate edges (OR-Tools has no warm start), but
-it is a good choice: the first sparse solve is typically already within 0.001% of the
-optimum, which makes this much faster than starting OR-Tools from a random or bisection
-assignment. It can still take far longer than ShuffleSnap itself (seconds at 10k points,
-up to tens of minutes at 100k); `exact_time_limit=` returns the best solution so far with
-`certified=False`. The same solve is available directly:
+The ShuffleSnap result is not repaired; it tells the exact solver where to look.
+
+1. **Candidate arcs.** Each point may go to the 5 × 5 cells around its ShuffleSnap cell
+   and to the 12 cells nearest to itself: 26 to 37 cells per point instead of all of them.
+2. **Starting potentials.** An optimal assignment moves every point along the gradient
+   of a potential. One Poisson solve integrates the ShuffleSnap displacement field into
+   cell potentials that are already close to optimal.
+3. **Auction.** An ε-scaling auction on the candidate arcs, started from those
+   potentials, ends within a relative 10⁻⁹ of the optimum on those arcs.
+4. **Pricing.** A branch and bound over a quadtree of all cells computes the lower
+   bound and finds every arc the candidates missed. Those arcs are added, the points
+   that gain a better cell are re-placed by shortest augmenting paths, and the pass
+   repeats on the points that were touched, until the bound meets the cost.
+
+Time and peak memory of the exact phase, one instance each (i9-12900KS; the auction and
+the augmenting paths use one thread, the pricing pass 24; ShuffleSnap itself adds 0.1 s
+at 100k points, 1.4 s at 1M and 22 s at 10M):
+
+| points | uniform | Gaussian mixture | peak memory |
+|---|---|---|---|
+| 100k | 0.6 s | 1.9 s | 0.1 GB |
+| 1M | 18 s | 60 s | 0.3–0.5 GB |
+| 4M | 115 s | 822 s | 1.4–1.8 GB |
+| 10M | 344 s | stopped after 57 min | 3.4 GB |
+
+The exact phase is faster from a more converged start when the data is clustered: 4M
+mixture points take 423 s after `preset="quality"` instead of 822 s, and 1M take 45 s
+instead of 60 s (193 s after `fast`). On uniform data the preset makes no difference.
+
+On the ten benchmark distributions at 100k points (three instances each) the median is
+1.9 s; the slowest are heavy tails (8 s), two clusters with 90/10 mass (13 s) and 16
+sites of identical points (32 s). Every one of the 276 optima stored for the paper,
+which were computed with the previous OR-Tools solver, is reproduced to within 3 × 10⁻¹⁰
+of its cost. `exact_time_limit=` returns the last complete assignment with a valid
+lower bound, usually with `certified=False`. The same solve is available directly:
 
 ```python
 from shufflesnap import exact

@@ -4,8 +4,8 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "shufflesnap"
-version = "0.4.0"
-description = "Point-to-grid assignment (e.g. UMAP/t-SNE layouts to image grids) by strided windowed exact reassignment, with an optional certified exact solver"
+version = "0.5.0"
+description = "Point-to-grid assignment (e.g. UMAP/t-SNE layouts to image grids) by strided windowed exact reassignment, with a certified exact solver"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
@@ -24,10 +24,12 @@ classifiers = [
 dependencies = ["numpy>=1.21"]
 
 [project.optional-dependencies]
-# certified exact solver (shufflesnap.exact) and neighbourhood metrics
-exact = ["scipy>=1.8", "ortools>=9.8"]
+# The certified exact solver (shufflesnap.exact) needs nothing beyond NumPy; `exact` is kept,
+# empty, so that `pip install shufflesnap[exact]` from older instructions still works.
+exact = []
+# neighbourhood metrics
 metrics = ["scipy>=1.8"]
-test = ["pytest>=7", "scipy>=1.8", "ortools>=9.8"]
+test = ["pytest>=7", "scipy>=1.8"]
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
@@ -39,7 +41,6 @@ sdist.exclude = ["build", "dev_build.sh", ".github", "docs"]
 [tool.cibuildwheel]
 build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
 skip = "*-win32 *_i686 cp3??t-*"
-# OR-Tools (the `exact` extra) has no wheels for every platform; its tests skip without it.
 test-requires = ["pytest>=7", "scipy>=1.8"]
 test-command = "pytest {project}/tests -q"
 # SciPy has no musllinux aarch64 wheel for Python 3.9 (it would build from source); the wheel is
