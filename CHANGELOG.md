@@ -7,7 +7,8 @@
   and result keys, and `assign(exact=True)` is unchanged. It is 18 to 92 times faster on the
   30 benchmark instances with 100k points (median 63 times: 1.9 s instead of 166 s; uniform
   0.6 s instead of 23 s), and at 1M uniform points it takes 18 s and 0.3 GB instead of 11 min
-  and 4.2 GiB. 10M uniform points are certified in 344 s with 3.4 GB. All 276 optima stored
+  and 4.2 GiB. On one core with the ShuffleSnap start included, the median at 100k points
+  is 6.7 s instead of 117 s. 10M uniform points are certified in 344 s with 3.4 GB. All 276 optima stored
   for the paper are reproduced to within 3e-10 of their cost. What changed:
   - starting cell potentials come from one Poisson solve on the ShuffleSnap displacement
     field (`exact.displacement_potential`);

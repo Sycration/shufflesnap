@@ -100,7 +100,7 @@ parentheses). The full benchmark, including failures, is in the paper repository
 | BSP-OT (64 plans) | 32% | 3.7% | 8.1% | 36% | 2.9 s (0.41 s) |
 | `quality` | 0.44% | <0.001% | 0.001% | 0.020% | 6.7 s (0.53 s) |
 | RasterFairy (upstream) | 45% | 17% | 27% | 425% | 3.0 s |
-| certified exact (`shufflesnap.exact`) | 0 | 0 | 0 | 0 | median 1.9 s |
+| certified exact (`shufflesnap.exact`) | 0 | 0 | 0 | 0 | median 6.7 s (2.6 s) |
 
 At equal time, `fast` and `balanced` are closer to the optimum than BSP-OT with 16 and 64
 plans on 8 and 9 of the 10 benchmark distributions (BSP-OT wins on a near-line and on two
@@ -175,7 +175,9 @@ instead of 60 s (193 s after `fast`). On uniform data the preset makes no differ
 
 On the ten benchmark distributions at 100k points (three instances each) the median is
 1.9 s; the slowest are heavy tails (8 s), two clusters with 90/10 mass (13 s) and 16
-sites of identical points (32 s). Every one of the 276 optima stored for the paper,
+sites of identical points (32 s). With the ShuffleSnap start included and everything on
+one core, as in the benchmark table above, the median is 6.7 s (2.3 to 49 s): on half of
+the distributions less than twice the time of the default preset alone. Every one of the 276 optima stored for the paper,
 which were computed with the previous OR-Tools solver, is reproduced to within 3 × 10⁻¹⁰
 of its cost. `exact_time_limit=` returns the last complete assignment with a valid
 lower bound, usually with `certified=False`. The same solve is available directly:
