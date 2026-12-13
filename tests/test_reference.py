@@ -46,4 +46,4 @@ def test_reference_schedule_matches_package():
     for W, H in [(317, 316), (1000, 50), (7, 7), (1, 40)]:
         for w, ratio, kind in [(6, 2.0, "halving"), (8, 2 ** 0.5, "geometric"), (12, 2 ** 0.5, "geometric")]:
             stages = ss.build_schedule(W, H, window=w, schedule=kind, ratio=ratio)
-            assert [tuple(s[:2]) for s in stages[:-1]] == reference.coarse_stages(W, H, w, ratio)
+            assert [tuple(s[:2]) for s in stages[:-1]] == reference.schedule(W, H, w, ratio)

@@ -178,7 +178,7 @@ stride-1 window never holds both, so a swapped pair stays swapped under `balance
 ## Reference implementation
 
 `shufflesnap.reference.snap(points, mask, w=8, ratio=2**0.5, seed=0)` is a serial
-implementation of the same algorithm in about 70 lines of NumPy and SciPy, meant for
+implementation of the same algorithm in about 55 lines of NumPy and SciPy, meant for
 reading. On inputs without exact ties it returns the same assignment as `assign` with
 `normalize="none"` and the matching preset (tested for all presets on rectangles,
 partial rows, surplus cells, disks and random masks). It is slow: use it to understand

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `shufflesnap.reference` rewritten to read more easily (about 55 lines of code instead of 70):
+  a window is now the group of cells that share a residue class and a tile, and the window
+  solve is its own function, `solve_window`. `coarse_stages` is now `schedule`, and `windows`
+  takes cell coordinates instead of the mask. Results are unchanged: it still reproduces the
+  kernel's assignments exactly (tested).
+
 ## 0.4.0 (2026-10-06)
 
 Complete rewrite with a new API; not compatible with 0.3.0. `snap_to_grid`,
