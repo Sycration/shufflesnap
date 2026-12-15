@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 import time
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import _core
+from . import _core, _gpu
 from .grid import Grid
 from .normalize import normalize_points
 
@@ -254,7 +255,7 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
            rounds_per_stride: int = 1,
            final_rounds=None, offsets=None, time_budget=None, threads: int = 0, skip_clean: bool = True,
            tol_rel: float = 1e-12, snapshots: bool = False, solver: str = "geometric", exact: bool = False,
-           exact_time_limit: float | None = None) -> Result:
+           exact_time_limit: float | None = None, device: str = "cpu") -> Result:
     """Assign every point to its own grid cell, minimizing total squared displacement.
 
     Parameters
@@ -298,7 +299,18 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
         Seconds after which the exact phase stops and returns its last complete
         assignment (the ShuffleSnap result if it has none yet) with a valid lower
         bound, usually with ``certified=False``.
+    device : {"cpu", "gpu", "auto"}
+        ``"gpu"`` runs the window solves on an NVIDIA GPU with the ``shufflesnap-gpu``
+        package (``pip install "shufflesnap[gpu]"``).  Windows of 5, 8, 12 and 16 cells are
+        available, so all presets are; ``time_budget``, ``snapshots``, ``tol_rel`` and other
+        ``solver`` values are not.  The random start is another permutation than the CPU's, so
+        the result is different but equally good.  ``trace`` stays empty.  ``"auto"`` uses
+        the GPU when there is one and the options allow it, and the CPU otherwise;
+        ``Result.config["device"]`` says which.  With ``exact=True`` the exact phase still runs
+        on the CPU.
     """
+    if device not in ("cpu", "gpu", "auto"):
+        raise ValueError("device must be 'cpu', 'gpu' or 'auto'")
     t_start = time.perf_counter()
     if preset not in PRESETS:
         raise ValueError(f"preset must be one of {sorted(PRESETS)}")
@@ -309,6 +321,8 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
     if schedule is None:
         schedule = cfg["schedule"]
     ratio = cfg["ratio"] if ratio is None else float(ratio)
+    if not isinstance(points, np.ndarray) and (hasattr(points, "__cuda_array_interface__") or getattr(points, "is_cuda", False)):
+        raise TypeError("points must be in host memory; shufflesnap_gpu.assign takes device arrays directly")
     P = np.asarray(points, dtype=np.float64)
     N = P.shape[0]
     if grid is None:
@@ -317,13 +331,35 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
         raise ValueError(f"{N} points do not fit into {grid.n_cells} cells")
     Pn = normalize_points(P, grid, normalize)
     t_norm = time.perf_counter()
-    pos = initial_assignment(Pn, grid, init, seed)
-    t_init = time.perf_counter()
     stages = build_schedule(grid.width, grid.height, window, schedule, start_stride, rounds_per_stride, final_rounds,
                             ratio)
+    gpu = gpu_info = None
+    if device != "cpu":
+        why_not = _gpu.unsupported(N, window, time_budget, snapshots, solver, tol_rel, stages)
+        if why_not is None:
+            try:
+                gpu = _gpu.load()
+            except (ImportError, RuntimeError):
+                if device == "gpu":
+                    raise
+        elif device == "gpu":
+            raise ValueError(f"not available on the GPU: {why_not}")
+    on_device = gpu is not None and isinstance(init, str) and init == "random"
+    pos = None if on_device else initial_assignment(Pn, grid, init, seed)
+    t_init = time.perf_counter()
     remaining = None if time_budget is None else max(0.0, float(time_budget) - (t_init - t_start))
     snaps = []
-    if snapshots:
+    if gpu is not None:
+        try:
+            pos, finished, gpu_info = _gpu.solve(gpu, Pn, grid, pos, seed, window, stages, offsets, skip_clean)
+            trace = np.zeros((0, len(TRACE_COLUMNS)))
+        except MemoryError as e:
+            if device == "gpu":
+                raise
+            warnings.warn(f"using the CPU: {e}", RuntimeWarning, stacklevel=2)
+            gpu = None
+            pos = initial_assignment(Pn, grid, init, seed)
+    if gpu is None and snapshots:
         snaps.append(("start", pos.copy()))
         traces, finished = [], True
         for si, st in enumerate(stages):
@@ -343,7 +379,7 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
                 finished = False
                 break
         trace = np.concatenate(traces) if traces else np.zeros((0, len(TRACE_COLUMNS)))
-    else:
+    elif gpu is None:
         trace, finished = run_schedule(Pn, grid, pos, stages, window, offsets, remaining, threads, tol_rel, skip_clean,
                                        solver)
     t_ss = time.perf_counter()
@@ -373,7 +409,10 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
                   window=window, schedule=schedule if isinstance(schedule, str) else "custom", ratio=ratio,
                   start_stride=start_stride, rounds_per_stride=rounds_per_stride, final_rounds=final_rounds,
                   time_budget=time_budget, threads=threads, skip_clean=skip_clean, tol_rel=tol_rel, solver=solver,
-                  stages=stages.tolist(), exact=exact, exact_time_limit=exact_time_limit)
+                  stages=stages.tolist(), exact=exact, exact_time_limit=exact_time_limit,
+                  device="cpu" if gpu is None else "gpu")
+    if gpu_info is not None:
+        config["gpu"] = gpu_info
     if exact_info is not None:
         config["exact_info"] = exact_info
     return Result(cell=pos, grid=grid, points=Pn, cost=cost, finished=finished, trace=trace, timings=timings,

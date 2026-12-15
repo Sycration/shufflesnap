@@ -18,6 +18,7 @@ res.cost / len(xy)                   # mean squared displacement, in cell units
 
 ```bash
 pip install shufflesnap
+pip install "shufflesnap[gpu]"   # with the NVIDIA GPU engine (Linux x86-64 or WSL2)
 ```
 
 Version 0.4.0 is a rewrite with a new API (`assign`); 0.3.0 and earlier used
@@ -111,6 +112,23 @@ each), `balanced` is within 0.002% of the optimum. Where ShuffleSnap is weakest:
 - grids with surplus cells (3.1% for uniform points with less than a row of surplus);
 - masks with concave bays, where coarse schedules route mass across the bays (uniform
   points on a blocky S: `balanced` 1.4%, BSP-OT with 64 plans 9.3%).
+
+## On a GPU
+
+```python
+res = ss.assign(xy, device="gpu")    # or "auto": the GPU if there is a usable one, else the CPU
+res.config["device"]
+```
+
+`pip install "shufflesnap[gpu]"` adds the package `shufflesnap-gpu`, which runs the same algorithm and presets on an
+NVIDIA GPU. It needs a Pascal GPU (GTX 10 series) or newer and driver 525 or newer, but no CUDA
+toolkit. @@TIMES@@
+
+Results are as good as the CPU's but not identical, because the random start is a different permutation. Windows
+of 5, 8, 12 and 16 cells are available. `time_budget`, `snapshots`, `tol_rel` and the other window
+solvers are CPU only, and `trace` is empty. With `exact=True` the exact phase still runs on the CPU.
+`shufflesnap_gpu.assign` is the engine itself: it has less overhead and takes CuPy and PyTorch arrays. See
+[gpu/README.md](https://github.com/kylemcdonald/shufflesnap/blob/main/gpu/README.md).
 
 ## Grids
 

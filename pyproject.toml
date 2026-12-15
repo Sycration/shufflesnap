@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "shufflesnap"
-version = "0.5.0"
+version = "0.6.0"
 description = "Point-to-grid assignment (e.g. UMAP/t-SNE layouts to image grids) by strided windowed exact reassignment, with a certified exact solver"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -27,6 +27,8 @@ dependencies = ["numpy>=1.21"]
 # The certified exact solver (shufflesnap.exact) needs nothing beyond NumPy; `exact` is kept,
 # empty, so that `pip install shufflesnap[exact]` from older instructions still works.
 exact = []
+# the NVIDIA GPU engine (gpu/ in the repository); elsewhere the extra installs nothing
+gpu = ["shufflesnap-gpu~=0.6.0; sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # neighbourhood metrics
 metrics = ["scipy>=1.8"]
 test = ["pytest>=7", "scipy>=1.8"]
@@ -36,7 +38,7 @@ minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
 wheel.packages = ["src/shufflesnap"]
 cmake.build-type = "Release"
-sdist.exclude = ["build", "dev_build.sh", ".github", "docs"]
+sdist.exclude = ["build", "dev_build.sh", ".github", "docs", "gpu"]
 
 [tool.cibuildwheel]
 build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
