@@ -122,9 +122,17 @@ res.config["device"]
 
 `pip install "shufflesnap[gpu]"` adds the package `shufflesnap-gpu`, which runs the same algorithm and presets on an
 NVIDIA GPU. It needs a Pascal GPU (GTX 10 series) or newer and driver 525 or newer, but no CUDA
-toolkit. @@TIMES@@
+toolkit. Times with the default preset, uniform random points, RTX 5090 against all cores of an i9-12900KS:
 
-Results are as good as the CPU's but not identical, because the random start is a different permutation. Windows
+| points | GPU | CPU |
+|---|---|---|
+| 10,000 | 1.4 ms | 17 ms |
+| 100,000 | 9 ms | 120 ms |
+| 1 million | 84 ms | 1.5 s |
+| 10 million | 0.9 s | 23 s |
+
+Costs match the CPU's to within 0.1% on average (`balanced` and `quality`, 100,000 and 1 million points), but the assignments are
+not identical, because the random start is a different permutation. Windows
 of 5, 8, 12 and 16 cells are available. `time_budget`, `snapshots`, `tol_rel` and the other window
 solvers are CPU only, and `trace` is empty. With `exact=True` the exact phase still runs on the CPU.
 `shufflesnap_gpu.assign` is the engine itself: it has less overhead and takes CuPy and PyTorch arrays. See

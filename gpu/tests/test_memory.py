@@ -29,4 +29,6 @@ def test_out_of_memory():
     a = sg.assign(P)
     with pytest.raises(MemoryError, match="GB"):
         sg.assign(P, sg.Grid.rectangle(46000, 46000))  # 2.1e9 cells
+    Q = P[:960].reshape(15, 64, 2).astype(np.float32)
+    assert np.array_equal(np.sort(sg.solve_lap(Q, window=8), 1), np.tile(np.arange(64), (15, 1)))
     assert (sg.assign(P).cell == a.cell).all()

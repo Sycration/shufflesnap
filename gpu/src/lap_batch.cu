@@ -100,6 +100,7 @@ void lap_release() {
 extern "C" int ssgpu_lap(const float* P, const float* Q, int64_t batch, int32_t n, int32_t window, int32_t ordered_start, int32_t one_q,
                          int32_t p_on_device, int32_t q_on_device, int32_t* out, int32_t out_on_device, double* gpu_seconds, char* err, int errlen) {
     try {
+        cudaGetLastError();  // not this call's
         static int sms = 0;
         static Tables* tab = nullptr;
         if (!tab) {

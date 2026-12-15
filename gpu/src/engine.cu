@@ -1091,6 +1091,7 @@ void ssgpu_info(const ssgpu_context* g, char* name, int len, int32_t* major, int
 }
 int ssgpu_solve(ssgpu_context* g, const ssgpu_problem* pb, ssgpu_result* out, char* err, int errlen) {
     auto solve = [&] {
+        cudaGetLastError();  // a failed allocation stays the "last error" until someone asks, and is not this solve's
         // the caller's stream may still be writing a device array
         if (pb->points_on_device || pb->out_on_device) CK(cudaDeviceSynchronize());
         if (pb->is_float32) run<float>(*g, *pb, *out);
