@@ -53,8 +53,6 @@ test-command = "pytest {project}/tests -q"
 test-skip = "cp39-musllinux_aarch64"
 
 [tool.cibuildwheel.macos]
-# Apple clang has no OpenMP; the build falls back to single-threaded kernels unless
-# libomp is available (e.g. `brew install libomp` and OpenMP_ROOT set).
 environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
 
 [tool.pytest.ini_options]

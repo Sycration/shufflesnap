@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-15)
 
 - `assign(..., device="gpu")` solves on an NVIDIA or Apple silicon GPU, `device="auto"` when there is one. The
   engine is the new package `shufflesnap-gpu` (`gpu/` in the repository), installed by `pip install "shufflesnap[gpu]"`
   on Linux x86-64 (Pascal and newer GPUs, no CUDA toolkit needed) and on Macs with Apple silicon (macOS 13 and
   newer). The default is still the CPU, whose results are unchanged.
+- The macOS wheels run on all cores (they used one): 1.5 s instead of 18 s for a million points on an M4 Max. The results
+  are the same. They use Grand Central Dispatch, so no OpenMP library is loaded next to PyTorch's or scikit-learn's.
 - `Result.config` has a new key, `device`.
 
 ## 0.5.0 (2026-12-13)

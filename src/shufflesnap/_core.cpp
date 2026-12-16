@@ -19,18 +19,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
 #include "_auction.hpp"
 #include "_dual.hpp"
 #include "_lap.hpp"
+#include "_parallel.hpp"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -45,15 +43,6 @@ template <typename T>
 using CArr2 = nb::ndarray<const T, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
 template <typename T>
 using MArr1 = nb::ndarray<T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
-
-static int resolve_threads(int threads) {
-#ifdef _OPENMP
-    return threads > 0 ? threads : omp_get_max_threads();
-#else
-    (void)threads;
-    return 1;
-#endif
-}
 
 struct Problem {
     int64_t N = 0, M = 0;
@@ -112,18 +101,19 @@ static double total_cost(const Problem& pb, const int32_t* pos, int nthreads) {
     const int64_t block = 8192;
     const int64_t nb_ = (pb.N + block - 1) / block;
     std::vector<double> part(std::max<int64_t>(nb_, 1), 0.0);
-#pragma omp parallel for num_threads(nthreads) schedule(static)
-    for (int64_t bi = 0; bi < nb_; ++bi) {
-        double s = 0.0;
-        const int64_t e = std::min(pb.N, (bi + 1) * block);
-        for (int64_t i = bi * block; i < e; ++i) {
-            const int64_t c = pos[i];
-            const double dx = pb.P[2 * i] - pb.C[2 * c];
-            const double dy = pb.P[2 * i + 1] - pb.C[2 * c + 1];
-            s += dx * dx + dy * dy;
+    Chunks chunks(pb.N, block);
+    run_team(team_size(nthreads, nb_ / 4), [&](int) {  // a block takes only microseconds
+        for (int64_t a, e; chunks.take(a, e);) {
+            double s = 0.0;
+            for (int64_t i = a; i < e; ++i) {
+                const int64_t c = pos[i];
+                const double dx = pb.P[2 * i] - pb.C[2 * c];
+                const double dy = pb.P[2 * i + 1] - pb.C[2 * c + 1];
+                s += dx * dx + dy * dy;
+            }
+            part[a / block] = s;
         }
-        part[bi] = s;
-    }
+    });
     double s = 0.0;
     for (double v : part) s += v;
     return s;
@@ -186,17 +176,18 @@ static PhaseStats run_phase(const Problem& pb, int32_t* occ, int32_t* pos, int64
     st.windows = (int64_t)wins.size();
     const int maxc = w * w;
     const int64_t nw = (int64_t)wins.size();
-    int64_t solved = 0, improved = 0, moved = 0;
-    double gain = 0.0;
-#pragma omp parallel num_threads(nthreads) reduction(+ : solved, improved, moved, gain)
-    {
+    Chunks chunks(nw, 8);
+    std::mutex adding;
+    // waking a thread costs about as much as the windows of 1,700 cells (window 8, M4 Max)
+    run_team(team_size(nthreads, 2 + nw * w * w * w / 13600), [&](int) {
+        int64_t solved = 0, improved = 0, moved = 0;
+        double gain = 0.0;
         std::vector<int32_t> cells(maxc), rows(maxc), curcol(maxc), oldocc(maxc), newocc(maxc);
         std::vector<int> ans(maxc);
         std::vector<double> cost((size_t)maxc * maxc), pxy(2 * (size_t)maxc), cxy(2 * (size_t)maxc);
         WindowSolver solve(solver);
         int64_t counter = 0;
-#pragma omp for schedule(dynamic, 8)
-        for (int64_t wi = 0; wi < nw; ++wi) {
+        for (int64_t wi, end; chunks.take(wi, end);) for (; wi < end; ++wi) {
             if (dl.hit.load(std::memory_order_relaxed)) continue;
             if (dl.active && ((++counter) & 15) == 0 && dl.passed()) continue;
             const Window& win = wins[wi];
@@ -262,11 +253,12 @@ static PhaseStats run_phase(const Problem& pb, int32_t* occ, int32_t* pos, int64
                 gain += cur - best;
             }
         }
-    }
-    st.solved = solved;
-    st.improved = improved;
-    st.moved = moved;
-    st.gain = gain;
+        const std::lock_guard<std::mutex> lock(adding);
+        st.solved += solved;
+        st.improved += improved;
+        st.moved += moved;
+        st.gain += gain;
+    });
     return st;
 }
 
@@ -499,7 +491,7 @@ static std::vector<std::vector<int32_t>> list_windows(CArr2<int32_t> grid, int s
     return out;
 }
 
-static int omp_threads() { return resolve_threads(0); }
+static int max_threads() { return resolve_threads(0); }
 
 template <typename T>
 static nb::ndarray<nb::numpy, T, nb::ndim<1>> to_numpy(std::vector<T>&& vec) {
@@ -524,16 +516,11 @@ static void price_points(const Problem& pb, const double* vp, const int32_t* pos
     }
     const PriceTree tree = build_price_tree(pb.grid, pb.W, pb.H, pb.C, vp, std::max(1, block), pmax2);
     std::vector<std::vector<int32_t>> tvi(nthreads), tvj(nthreads);
-#pragma omp parallel num_threads(nthreads)
-    {
-        int tid = 0;
-#ifdef _OPENMP
-        tid = omp_get_thread_num();
-#endif
+    Chunks chunks(K, 256);
+    run_team(nthreads, [&](int tid) {
         std::vector<std::pair<double, int32_t>> viol;
         std::vector<PriceNode> stack;
-#pragma omp for schedule(dynamic, 256)
-        for (int64_t t = 0; t < K; ++t) {
+        for (int64_t t, end; chunks.take(t, end);) for (; t < end; ++t) {
             const int64_t i = sub ? sub[t] : t;
             const double px = pb.P[2 * i], py = pb.P[2 * i + 1];
             const int32_t o = posp[i];
@@ -550,7 +537,7 @@ static void price_points(const Problem& pb, const double* vp, const int32_t* pos
                 tvj[tid].push_back(q.second);
             }
         }
-    }
+    });
     for (int t = 0; t < nthreads; ++t) {
         vi.insert(vi.end(), tvi[t].begin(), tvi[t].end());
         vj.insert(vj.end(), tvj[t].begin(), tvj[t].end());
@@ -647,19 +634,18 @@ static void auction_init(AuctionHandle* self, CArr2<double> P, CArr2<int32_t> gr
         a.start.assign(pb.N + 1, 0);
         // two passes (count, fill) so the rows can be built in parallel without a buffer per point
         for (int pass = 0; pass < 2; ++pass) {
-#pragma omp parallel num_threads(nthreads)
-            {
+            Chunks chunks(pb.N, 1024);
+            run_team(nthreads, [&](int) {
                 std::vector<int32_t> buf;
                 std::vector<std::pair<double, int32_t>> nearest;
-#pragma omp for schedule(static)
-                for (int64_t i = 0; i < pb.N; ++i) {
+                for (int64_t i, end; chunks.take(i, end);) for (; i < end; ++i) {
                     candidate_row(i, pb.W, pb.H, pb.P, pb.C, pb.grid, c0, pitch_x, pitch_y, k, radius, buf, nearest);
                     if (pass == 0)
                         a.start[i + 1] = (int64_t)buf.size();
                     else
                         std::copy(buf.begin(), buf.end(), a.adj.begin() + a.start[i]);
                 }
-            }
+            });
             if (pass == 0) {
                 for (int64_t i = 0; i < pb.N; ++i) a.start[i + 1] += a.start[i];
                 a.adj.resize(a.start[pb.N]);
@@ -701,7 +687,7 @@ NB_MODULE(_core, m) {
     m.def("bench_lap", &bench_lap, "costs"_a, "k"_a, "m"_a, "count"_a, "reps"_a, "solver"_a);
     m.def("assignment_cost", &assignment_cost, "P"_a, "C"_a, "pos"_a, "threads"_a = 0);
     m.def("list_windows", &list_windows, "grid"_a, "sx"_a, "sy"_a, "window"_a, "ox"_a, "oy"_a);
-    m.def("max_threads", &omp_threads);
+    m.def("max_threads", &max_threads);
     m.def("dual_prices", &dual_prices, "P"_a, "grid"_a, "C"_a, "v"_a, "pos"_a, "subset"_a, "eps"_a = 0.0,
           "max_viol"_a = 0, "block"_a = 8, "threads"_a = 0);
     m.def("dual_bound", &dual_bound, "P"_a, "grid"_a, "C"_a, "v"_a, "pos"_a, "eps"_a = 0.0, "max_viol"_a = 0,

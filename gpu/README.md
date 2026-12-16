@@ -43,7 +43,7 @@ Apple:
 - An Apple silicon Mac (M1 or newer) with macOS 13 or newer. Arrays must be NumPy arrays; the GPU works in the memory it
   shares with the CPU.
 - About 24 bytes per grid cell, 32 with the points.
-- Developed and tested on an M4 Max with macOS 27 only. It solves a million points in about 40 ms, 10 million in 0.45 s.
+- Developed and tested on an M4 Max with macOS 27 only. It solves a million points in 35 ms, 10 million in 0.43 s.
 
 The computation is plain 32-bit integer and float arithmetic; no low-precision formats are needed. Two things
 depend on the GPU's generation, and neither changes the result: warp reductions are one instruction from

@@ -18,7 +18,8 @@ find_package(nanobind CONFIG REQUIRED)
 
 nanobind_add_module(_core NB_STATIC src/shufflesnap/_core.cpp)
 
-if (SHUFFLESNAP_OPENMP)
+# macOS uses Grand Central Dispatch instead, see _parallel.hpp
+if (SHUFFLESNAP_OPENMP AND NOT APPLE)
   find_package(OpenMP)
   if (OpenMP_CXX_FOUND)
     target_link_libraries(_core PRIVATE OpenMP::OpenMP_CXX)

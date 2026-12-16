@@ -284,7 +284,7 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
         start itself.  Negative or NaN budgets are rejected.  With ``exact=True`` it
         bounds only the ShuffleSnap phase; use ``exact_time_limit`` for the exact phase.
     threads : int
-        Worker threads for the window solves (0 = OpenMP default).  Results do not
+        Worker threads for the window solves (0 = all, or $OMP_NUM_THREADS).  Results do not
         depend on the thread count.
     snapshots : bool
         Keep a copy of the assignment after every stage (for figures).

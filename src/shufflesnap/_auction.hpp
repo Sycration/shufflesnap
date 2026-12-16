@@ -41,6 +41,8 @@
 #include <utility>
 #include <vector>
 
+#include "_parallel.hpp"
+
 namespace shufflesnap {
 
 // Candidate cells of point i: the usable cells of the (2 radius + 1)^2 lattice block around
@@ -187,17 +189,16 @@ struct SparseAuction {
     // `level` is not set yet, and a dummy's slack is how far its cell is below the best
     // cell that no dummy holds: the dummies will move by that much, and push points.
     double max_slack(int threads) {
-        double m = 0.0;
-        (void)threads;
-#pragma omp parallel num_threads(threads)
-        {
+        std::vector<double> part(threads, 0.0);
+        Chunks chunks(N, 4096);
+        run_team(threads, [&](int t) {
             double local = 0.0;
-#pragma omp for schedule(static) nowait
-            for (int64_t i = 0; i < N; ++i)
-                if (pcell[i] >= 0) local = std::max(local, true_slack(i));
-#pragma omp critical
-            m = std::max(m, local);
-        }
+            for (int64_t i, end; chunks.take(i, end);)
+                for (; i < end; ++i)
+                    if (pcell[i] >= 0) local = std::max(local, true_slack(i));
+            part[t] = local;
+        });
+        double m = *std::max_element(part.begin(), part.end());
         if (M > N && !heap.empty()) {
             const double top = std::min(level, heap_top().first);
             for (int64_t x = N; x < M; ++x)

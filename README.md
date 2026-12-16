@@ -127,16 +127,15 @@ res.config["device"]
 
 Times with the default preset on uniform random points:
 
-| points | RTX 5090 | i9-12900KS, all cores | M4 Max GPU (40 cores) | M4 Max CPU, one core |
+| points | RTX 5090 | i9-12900KS (CPU) | M4 Max GPU (40 cores) | M4 Max CPU (16 cores) |
 |---|---|---|---|---|
-| 10,000 | 1.4 ms | 17 ms | 2.3 ms | 0.10 s |
-| 100,000 | 9 ms | 120 ms | 10 ms | 1.5 s |
-| 1 million | 84 ms | 1.5 s | 78 ms | 20 s |
-| 10 million | 0.9 s | 23 s | 0.9 s | 261 s |
+| 10,000 | 1.4 ms | 17 ms | 3 ms | 16 ms |
+| 100,000 | 9 ms | 120 ms | 10 ms | 124 ms |
+| 1 million | 84 ms | 1.5 s | 77 ms | 1.5 s |
+| 10 million | 0.9 s | 23 s | 0.9 s | 23 s |
 
-The CPU version in the macOS wheels is single-threaded, hence the last column. Most of the GPU columns'
-time from a million points on is spent on the CPU, outside the engine (which takes 8.5 ms for a million on the RTX 5090
-and about 40 ms on the M4 Max).
+From a million points on, most of the GPU columns' time on the RTX 5090, and half of it on the M4 Max, is spent on the CPU,
+outside the engine (which takes 8.5 ms and 35 ms for a million).
 
 Costs match the CPU's to within 0.1% on average (`balanced` and `quality`, 100,000 and 1 million points), but the assignments are
 not identical, because the random start is a different permutation. Windows
@@ -252,7 +251,8 @@ pip install -e ".[test]"        # or ./dev_build.sh for an in-place build
 pytest -q
 ```
 
-The compiled kernel is C++17 (nanobind), parallelized with OpenMP when available. On the
+The compiled kernel is C++17 (nanobind), parallelized with OpenMP on Linux and Windows and with
+Grand Central Dispatch on macOS. On the
 benchmark machine, compiling takes 2.6 s with Ninja (8.1 s on one core); an isolated
 source build (`pip install .`) takes about 35 s, most of it setting up the build
 environment. There is no JIT, so nothing is compiled on first call.
