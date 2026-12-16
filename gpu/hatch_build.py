@@ -13,4 +13,5 @@ class CustomBuildHook(BuildHookInterface):
     def initialize(self, version, build_data):
         build_lib.build()
         build_data["pure_python"] = False
-        build_data["tag"] = "py3-none-" + sysconfig.get_platform().replace("-", "_").replace(".", "_")
+        platform = f"macosx-{build_lib.MACOS}-arm64" if build_lib.APPLE else sysconfig.get_platform()
+        build_data["tag"] = "py3-none-" + platform.replace("-", "_").replace(".", "_")

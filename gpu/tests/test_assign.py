@@ -109,12 +109,13 @@ def test_inputs_agree(preset):
     G = Grid.for_count(len(P))
     a = sg.assign(P, G, preset=preset)
     assert (a.cell == sg.assign(P, G, preset=preset).cell).all()
-    out = cuda.Array((len(P),), np.int32)
-    d = sg.assign(cuda.Array.of(P), G, preset=preset, out=out)
-    assert d.cell is out and (out.get() == a.cell).all()
-    b = sg.assign(P.astype(np.float64), G, preset=preset)
-    e = sg.assign(cuda.Array.of(P.astype(np.float64)), G, preset=preset)
-    for r in (b, e):
+    results = [sg.assign(P.astype(np.float64), G, preset=preset)]
+    if cuda.rt:
+        out = cuda.Array((len(P),), np.int32)
+        d = sg.assign(cuda.Array.of(P), G, preset=preset, out=out)
+        assert d.cell is out and (out.get() == a.cell).all()
+        results.append(sg.assign(cuda.Array.of(P.astype(np.float64)), G, preset=preset))
+    for r in results:
         check(P, G, r)
         assert abs(r.cost / a.cost - 1) < 2e-3
 

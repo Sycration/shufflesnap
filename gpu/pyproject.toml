@@ -1,22 +1,24 @@
 [build-system]
-# also needs nvcc (CUDA 12.8 or 12.9) and a C++ compiler, see build_lib.py
+# also needs nvcc (CUDA 12.8 or 12.9) and a C++ compiler, or Xcode on a Mac, see build_lib.py
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
 name = "shufflesnap-gpu"
 version = "0.6.0"
-description = "NVIDIA GPU engine for ShuffleSnap (point-to-grid assignment), and batched small 2D assignment problems"
+description = "GPU engine (NVIDIA and Apple silicon) for ShuffleSnap (point-to-grid assignment), and batched small 2D assignment problems"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Kyle McDonald" }]
-keywords = ["linear assignment", "optimal transport", "grid layout", "cuda", "gpu"]
+keywords = ["linear assignment", "optimal transport", "grid layout", "cuda", "metal", "gpu"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: GPU :: NVIDIA CUDA :: 12",
+  "Environment :: MacOS X",
   "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: C++",
   "Programming Language :: Python :: 3",
@@ -35,7 +37,7 @@ include = ["src", "shufflesnap_gpu/*.py", "tests", "hatch_build.py", "build_lib.
 
 [tool.hatch.build.targets.wheel]
 packages = ["shufflesnap_gpu"]
-artifacts = ["shufflesnap_gpu/libshufflesnap_gpu.so"]
+artifacts = ["shufflesnap_gpu/libshufflesnap_gpu.so", "shufflesnap_gpu/libshufflesnap_gpu.dylib"]
 
 [tool.hatch.build.targets.wheel.hooks.custom]
 

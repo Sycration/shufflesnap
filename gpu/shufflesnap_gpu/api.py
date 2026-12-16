@@ -148,6 +148,14 @@ class Result:
         return self.grid.xy(self.cell)
 
 
+def _device_out(out):
+    """The same for an output array, which must be one."""
+    dev = _device_array(out)
+    if dev is None:
+        raise ValueError("out must be a CUDA array")
+    return dev
+
+
 def _device_array(a):
     """(pointer, shape, dtype) of a CUDA array (CuPy, PyTorch, ...), or None for host data."""
     if isinstance(a, np.ndarray):
@@ -233,7 +241,7 @@ def assign(points, grid=None, *, preset="balanced", normalize="bbox", init="rand
         cell = np.empty(N, dtype=np.int32)
         p.out_cell = cell.ctypes.data
     else:
-        optr, oshape, odt = _device_array(out)
+        optr, oshape, odt = _device_out(out)
         if oshape != (N,) or odt != np.int32:
             raise ValueError("out must be an int32 device array of shape (n,)")
         cell, p.out_cell, p.out_on_device = out, optr, 1

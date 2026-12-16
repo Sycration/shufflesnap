@@ -18,7 +18,7 @@ res.cost / len(xy)                   # mean squared displacement, in cell units
 
 ```bash
 pip install shufflesnap
-pip install "shufflesnap[gpu]"   # with the NVIDIA GPU engine (Linux x86-64 or WSL2)
+pip install "shufflesnap[gpu]"   # with the GPU engine (NVIDIA on Linux x86-64 or WSL2, Apple silicon)
 ```
 
 Version 0.4.0 is a rewrite with a new API (`assign`); 0.3.0 and earlier used
@@ -120,22 +120,29 @@ res = ss.assign(xy, device="gpu")    # or "auto": the GPU if there is a usable o
 res.config["device"]
 ```
 
-`pip install "shufflesnap[gpu]"` adds the package `shufflesnap-gpu`, which runs the same algorithm and presets on an
-NVIDIA GPU. It needs a Pascal GPU (GTX 10 series) or newer and driver 525 or newer, but no CUDA
-toolkit. Times with the default preset, uniform random points, RTX 5090 against all cores of an i9-12900KS:
+`pip install "shufflesnap[gpu]"` adds the package `shufflesnap-gpu`, which runs the same algorithm and presets on
 
-| points | GPU | CPU |
-|---|---|---|
-| 10,000 | 1.4 ms | 17 ms |
-| 100,000 | 9 ms | 120 ms |
-| 1 million | 84 ms | 1.5 s |
-| 10 million | 0.9 s | 23 s |
+- an NVIDIA GPU, under Linux x86-64 or WSL2: Pascal (GTX 10 series) or newer with driver 525 or newer, no CUDA toolkit needed;
+- an Apple silicon GPU (M1 or newer), from macOS 13.
+
+Times with the default preset on uniform random points:
+
+| points | RTX 5090 | i9-12900KS, all cores | M4 Max GPU (40 cores) | M4 Max CPU, one core |
+|---|---|---|---|---|
+| 10,000 | 1.4 ms | 17 ms | 2.3 ms | 0.10 s |
+| 100,000 | 9 ms | 120 ms | 10 ms | 1.5 s |
+| 1 million | 84 ms | 1.5 s | 78 ms | 20 s |
+| 10 million | 0.9 s | 23 s | 0.9 s | 261 s |
+
+The CPU version in the macOS wheels is single-threaded, hence the last column. Most of the GPU columns'
+time from a million points on is spent on the CPU, outside the engine (which takes 8.5 ms for a million on the RTX 5090
+and about 40 ms on the M4 Max).
 
 Costs match the CPU's to within 0.1% on average (`balanced` and `quality`, 100,000 and 1 million points), but the assignments are
 not identical, because the random start is a different permutation. Windows
 of 5, 8, 12 and 16 cells are available. `time_budget`, `snapshots`, `tol_rel` and the other window
 solvers are CPU only, and `trace` is empty. With `exact=True` the exact phase still runs on the CPU.
-`shufflesnap_gpu.assign` is the engine itself: it has less overhead and takes CuPy and PyTorch arrays. See
+`shufflesnap_gpu.assign` is the engine itself: it has less overhead and, on NVIDIA GPUs, takes CuPy and PyTorch arrays. See
 [gpu/README.md](https://github.com/kylemcdonald/shufflesnap/blob/main/gpu/README.md).
 
 ## Grids

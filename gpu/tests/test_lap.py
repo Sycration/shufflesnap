@@ -60,6 +60,7 @@ def test_many_problems_repeatable():
     assert (a == sg.solve_lap(P, window=8)).all()
 
 
+@cuda.needed
 def test_device_arrays():
     rng = np.random.default_rng(1)
     P, Q = (rng.random((500, 64, 2)).astype(np.float32) for _ in range(2))

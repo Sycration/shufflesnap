@@ -4,7 +4,7 @@ import ctypes as C
 import numpy as np
 
 from . import _native
-from .api import WINDOWS, _device_array
+from .api import WINDOWS, _device_array, _device_out
 
 
 def _points(a, name):
@@ -53,7 +53,7 @@ def solve_lap(points, targets=None, *, window=None, ordered=False, out=None, tim
         res = np.empty((batch, n), np.int32)
         op, odev = res.ctypes.data, False
     else:
-        op, oshape, odt = _device_array(out)
+        op, oshape, odt = _device_out(out)
         if tuple(oshape) != (batch, n) or odt != np.int32:
             raise ValueError("out must be an int32 device array of shape (batch, n)")
         res, odev = out, True

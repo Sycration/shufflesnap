@@ -27,8 +27,11 @@ dependencies = ["numpy>=1.21"]
 # The certified exact solver (shufflesnap.exact) needs nothing beyond NumPy; `exact` is kept,
 # empty, so that `pip install shufflesnap[exact]` from older instructions still works.
 exact = []
-# the NVIDIA GPU engine (gpu/ in the repository); elsewhere the extra installs nothing
-gpu = ["shufflesnap-gpu~=0.6.0; sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# the GPU engine (gpu/ in the repository): NVIDIA on Linux, Apple silicon; elsewhere the extra installs nothing
+gpu = [
+  "shufflesnap-gpu~=0.6.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "shufflesnap-gpu~=0.6.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 # neighbourhood metrics
 metrics = ["scipy>=1.8"]
 test = ["pytest>=7", "scipy>=1.8"]

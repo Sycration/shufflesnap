@@ -1,10 +1,11 @@
 """A minimal CUDA array, so that the tests need neither CuPy nor PyTorch."""
 import ctypes as C
 import ctypes.util, glob
-import numpy as np
+import numpy as np, pytest
 
 _path = ctypes.util.find_library("cudart") or next(iter(sorted(glob.glob("/usr/local/cuda*/lib64/libcudart.so*") + glob.glob("/usr/lib/x86_64-linux-gnu/libcudart.so*"))), None)
 rt = C.CDLL(_path) if _path else None
+needed = pytest.mark.skipif(rt is None, reason="needs CUDA")
 
 
 class Array:

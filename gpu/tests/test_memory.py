@@ -11,6 +11,7 @@ def free():
     return a.value
 
 
+@cuda.needed
 def test_release():
     P = np.random.default_rng(0).random((2_000_000, 2))
     sg.release()

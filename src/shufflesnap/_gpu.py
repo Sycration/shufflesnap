@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-INSTALL = 'pip install "shufflesnap[gpu]" (Linux x86-64, including WSL2, with an NVIDIA GPU)'
+INSTALL = 'pip install "shufflesnap[gpu]" (an NVIDIA GPU on Linux x86-64 or WSL2, or a Mac with Apple silicon)'
 
 
 def load():

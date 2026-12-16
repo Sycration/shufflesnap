@@ -1,9 +1,12 @@
 """Loads the compiled engine (ctypes binding of src/engine.h)."""
 import ctypes as C
 import os
+import sys
 import threading
 
-_LIB = os.environ.get("SHUFFLESNAP_GPU_LIB") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "libshufflesnap_gpu.so")
+APPLE = sys.platform == "darwin"
+_LIB = os.environ.get("SHUFFLESNAP_GPU_LIB") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "libshufflesnap_gpu." + ("dylib" if APPLE else "so"))
 
 
 class GPUUnavailable(RuntimeError):
@@ -63,18 +66,23 @@ def context():
                 except OSError as e:
                     _why = f"cannot load {_LIB}: {e}"
             if _ctx is None:
-                raise GPUUnavailable(f"no usable NVIDIA GPU: {_why.rpartition('): ')[2]} (needs a driver for CUDA 12, version 525 or newer)")
+                why = _why.rpartition("): ")[2]
+                raise GPUUnavailable(f"no usable Apple GPU: {why}" if APPLE else
+                                     f"no usable NVIDIA GPU: {why} (needs a driver for CUDA 12, version 525 or newer)")
         return _ctx
 
 
 def info() -> dict:
-    """The GPU in use: name, compute capability, SM count, memory in bytes, and the compute
-    capability of the compiled variant the driver chose for it."""
+    """The GPU in use.  NVIDIA: name, compute capability, SM count, memory in bytes, and the compute
+    capability of the compiled variant the driver chose for it.  Apple: name, Metal GPU family, core
+    count, and the memory one process should use at most."""
     with _lock:
         ctx, name, v, mem = context(), C.create_string_buffer(256), [C.c_int32() for _ in range(4)], C.c_int64()
         _lib.ssgpu_info(ctx, name, 256, *map(C.byref, v), C.byref(mem))
         major, minor, arch, sms = (x.value for x in v)
-        return dict(name=name.value.decode(), compute_capability=(major, minor), sms=sms, memory=mem.value,
+        if APPLE:
+            return dict(name=name.value.decode(), backend="metal", family=major, cores=sms, memory=mem.value)
+        return dict(name=name.value.decode(), backend="cuda", compute_capability=(major, minor), sms=sms, memory=mem.value,
                     compiled_for=(arch // 10, arch % 10))
 
 
@@ -87,7 +95,7 @@ def release():
 def _raise(msg):
     if "out of memory" in msg or "out of GPU memory" in msg:
         raise MemoryError(msg)
-    raise (RuntimeError if "cuda" in msg.lower() else ValueError)(msg)
+    raise (RuntimeError if "cuda" in msg.lower() or "metal" in msg.lower() else ValueError)(msg)
 
 
 def solve(problem: Problem) -> Outcome:

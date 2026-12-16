@@ -21,7 +21,7 @@ for n, w in ((64, 8), (64, None), (144, 12), (200, None), (256, 16)):
     P = rng.random((4000, n, 2)).astype(np.float32); Q = rng.random((4000, n, 2)).astype(np.float32)
     got[f"lap {n} {w}"] = zlib.crc32((sg.solve_lap(P, window=w) if w else sg.solve_lap(P, Q)).tobytes())
 i = sg.device_info()
-print(i["name"], "compiled for", i["compiled_for"], {k: round(v, 2) for k, v in ms.items() if k.startswith("1M") or "300000" in k})
+print(i["name"], "compiled for", i.get("compiled_for"), {k: round(v, 2) for k, v in ms.items() if k.startswith("1M") or "300000" in k})
 if os.path.exists(sys.argv[1]):
     ref = dict(np.load(sys.argv[1]))
     bad = [k for k in got if got[k] != ref[k]]

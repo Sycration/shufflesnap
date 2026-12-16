@@ -2,10 +2,10 @@
 
 ## 0.6.0 (unreleased)
 
-- `assign(..., device="gpu")` solves on an NVIDIA GPU, `device="auto"` when there is one. The engine is the
-  new package `shufflesnap-gpu` (`gpu/` in the repository), installed by `pip install "shufflesnap[gpu]"` on Linux
-  x86-64. It works on Pascal and newer GPUs and needs no CUDA toolkit. The default is still the
-  CPU, whose results are unchanged.
+- `assign(..., device="gpu")` solves on an NVIDIA or Apple silicon GPU, `device="auto"` when there is one. The
+  engine is the new package `shufflesnap-gpu` (`gpu/` in the repository), installed by `pip install "shufflesnap[gpu]"`
+  on Linux x86-64 (Pascal and newer GPUs, no CUDA toolkit needed) and on Macs with Apple silicon (macOS 13 and
+  newer). The default is still the CPU, whose results are unchanged.
 - `Result.config` has a new key, `device`.
 
 ## 0.5.0 (2026-12-13)
