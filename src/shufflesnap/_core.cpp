@@ -19,7 +19,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <mutex>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -177,9 +176,10 @@ static PhaseStats run_phase(const Problem& pb, int32_t* occ, int32_t* pos, int64
     const int maxc = w * w;
     const int64_t nw = (int64_t)wins.size();
     Chunks chunks(nw, 8);
-    std::mutex adding;
+    struct alignas(64) Part { PhaseStats s; };  // a lock here would put threads to sleep while others spin
+    std::vector<Part> part(nthreads);
     // waking a thread costs about as much as the windows of 1,700 cells (window 8, M4 Max)
-    run_team(team_size(nthreads, 2 + nw * w * w * w / 13600), [&](int) {
+    run_team(team_size(nthreads, 2 + nw * w * w * w / 13600), [&](int tid) {
         int64_t solved = 0, improved = 0, moved = 0;
         double gain = 0.0;
         std::vector<int32_t> cells(maxc), rows(maxc), curcol(maxc), oldocc(maxc), newocc(maxc);
@@ -253,12 +253,18 @@ static PhaseStats run_phase(const Problem& pb, int32_t* occ, int32_t* pos, int64
                 gain += cur - best;
             }
         }
-        const std::lock_guard<std::mutex> lock(adding);
-        st.solved += solved;
-        st.improved += improved;
-        st.moved += moved;
-        st.gain += gain;
+        PhaseStats& my = part[tid].s;
+        my.solved = solved;
+        my.improved = improved;
+        my.moved = moved;
+        my.gain = gain;
     });
+    for (const Part& p : part) {
+        st.solved += p.s.solved;
+        st.improved += p.s.improved;
+        st.moved += p.s.moved;
+        st.gain += p.s.gain;
+    }
     return st;
 }
 
