@@ -1,4 +1,4 @@
-"""``assign(device="gpu")``: hands the solve to the optional ``shufflesnap-gpu`` package."""
+"""The GPU path of ``assign``: hands the whole solve to the optional ``shufflesnap-gpu`` package."""
 
 from __future__ import annotations
 
@@ -36,14 +36,13 @@ def unsupported(n, window, time_budget, snapshots, solver, tol_rel, stages):
     return None
 
 
-def solve(gpu, Pn, grid, start, seed, window, stages, offsets, skip_clean):
-    """Solve in the grid frame.  ``start`` is an array of cells, or None for a random start drawn
-    on the GPU (a different permutation than the CPU's for the same seed)."""
+def solve(gpu, P, grid, normalize, start, seed, window, stages, offsets, skip_clean):
+    """``P`` is in its own coordinates: the engine normalizes it.  ``start`` is an array of cells, or None
+    for a random start drawn on the GPU (a different permutation than the CPU's for the same seed)."""
     stages = stages.copy()
     stages[:, 3] = stages[:, 3] != 0  # the engine keeps more flags in this column
-    full = bool(grid.mask.all())
-    g = gpu.Grid(grid.width, grid.height, None if full else grid.mask, grid.pitch)
-    r = gpu.assign(Pn, g, normalize="none", init="random" if start is None else start, seed=seed, window=window,
+    r = gpu.assign(P, gpu.Grid(grid.width, grid.height, grid.mask, grid.pitch), normalize=normalize,
+                   init="random" if start is None else start, seed=seed, window=window,
                    schedule=stages, offsets=offsets, skip_clean=skip_clean)
-    return np.asarray(r.cell), bool(r.stats["finished"]), dict(
+    return np.asarray(r.cell), r.cost, bool(r.stats["finished"]), dict(
         name=gpu.device_info()["name"], phases=r.stats["phases"], windows_solved=r.stats["windows_solved"])

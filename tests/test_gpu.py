@@ -1,5 +1,6 @@
-"""assign(device=...).  The tests that solve on a GPU are skipped without one."""
+"""assign(device=...), whose default is the GPU if there is one.  The tests that solve on a GPU are skipped without one."""
 import re
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -26,7 +27,7 @@ P = np.random.default_rng(0).normal(size=(5000, 2))
 def check(res, P):
     g = res.grid
     ss.validate_assignment(res.cell, len(P), g)
-    assert res.cost == pytest.approx(((res.points - g.centers[res.cell]) ** 2).sum(), rel=1e-12)
+    assert res.cost == pytest.approx(((res.points - g.centers[res.cell]) ** 2).sum(), rel=1e-9, abs=1e-9)  # the GPU has 31-bit coordinates
 
 
 @pytest.fixture
@@ -58,20 +59,21 @@ def test_missing_device(no_device):
 @pytest.mark.parametrize("why", ["no_package", "no_device"])
 def test_auto_falls_back(why, request):
     request.getfixturevalue(why)
-    a, b = ss.assign(P, device="auto"), ss.assign(P)
+    a, b = ss.assign(P), ss.assign(P, device="cpu")
     assert (a.cell == b.cell).all() and a.config["device"] == b.config["device"] == "cpu"
 
 
-def test_auto_when_memory_runs_out(monkeypatch):
+@pytest.mark.parametrize("error", [MemoryError, RuntimeError])
+def test_auto_when_the_gpu_fails(monkeypatch, error):
     def solve(*a, **k):
-        raise MemoryError("out of GPU memory: test")
+        raise error("out of GPU memory: test")
 
     monkeypatch.setattr(_gpu, "load", lambda: types.SimpleNamespace())
     monkeypatch.setattr(_gpu, "solve", solve)
     with pytest.warns(RuntimeWarning, match="using the CPU"):
-        r = ss.assign(P, device="auto")
-    assert (r.cell == ss.assign(P).cell).all() and r.config["device"] == "cpu" and len(r.trace)
-    with pytest.raises(MemoryError):
+        r = ss.assign(P)
+    assert (r.cell == ss.assign(P, device="cpu").cell).all() and r.config["device"] == "cpu" and len(r.trace)
+    with pytest.raises(error):
         ss.assign(P, device="gpu")
 
 
@@ -79,7 +81,7 @@ def test_auto_when_memory_runs_out(monkeypatch):
 def test_options_without_gpu_support(options):
     with pytest.raises(ValueError, match="not available on the GPU"):
         ss.assign(P, device="gpu", **options)
-    assert ss.assign(P, device="auto", **options).config["device"] == "cpu"
+    assert ss.assign(P, **options).config["device"] == "cpu"
 
 
 def test_versions_match():
@@ -104,7 +106,7 @@ def test_bad_device():
 @pytest.mark.parametrize("preset", ["fast", "balanced", "quality"])
 def test_same_quality(preset):
     for grid in (None, ss.Grid.for_count(len(P), partial="free"), ss.Grid.disk(5600), ss.Grid.rectangle(90, 70, (1.0, 1.5))):
-        g, c = ss.assign(P, grid, preset=preset, device="gpu"), ss.assign(P, grid, preset=preset)
+        g, c = ss.assign(P, grid, preset=preset, device="gpu"), ss.assign(P, grid, preset=preset, device="cpu")
         check(g, P)
         assert g.finished and g.config["device"] == "gpu"
         assert g.cost == pytest.approx(c.cost, rel=0.02)
@@ -118,11 +120,78 @@ def test_starts_and_schedules():
                dict(schedule=[[4, 4, 2, 1], [1, 1, 3, 5]]), dict(window=16), dict(normalize="fit"), dict(offsets=[[0, 0], [3, 5]]),
                dict(final_rounds=1, rounds_per_stride=2)):
         check(ss.assign(P, grid, device="gpu", **kw), P)
-    a, b = ss.assign(P, device="gpu", seed=3), ss.assign(P, device="auto", seed=3)
+    a, b = ss.assign(P, device="gpu", seed=3), ss.assign(P, seed=3)
     assert (a.cell == b.cell).all() and b.config["device"] == "gpu"
 
 
 @needs_gpu
 def test_exact_after_gpu():
-    r, c = ss.assign(P, device="gpu", exact=True), ss.assign(P, exact=True)
+    r, c = ss.assign(P, device="gpu", exact=True), ss.assign(P, device="cpu", exact=True)
     assert r.certified and r.cost == pytest.approx(c.cost, rel=1e-8)
+
+
+@needs_gpu
+@pytest.mark.parametrize("mode", ["bbox", "fit", "none"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32])
+def test_points_are_normalized_later(mode, dtype):
+    X = (100 * P).astype(dtype)
+    g, c = ss.assign(X, normalize=mode), ss.assign(X, normalize=mode, device="cpu")
+    assert g.config["device"] == "gpu" and (g.points == c.points).all() and g.points is g.points
+    check(g, X)
+
+
+@needs_gpu
+def test_input_changed_before_points_are_read():
+    X = P.copy()
+    a, b = ss.assign(X), ss.assign(X)
+    a.points
+    X += 1
+    check(a, P)
+    with pytest.raises(RuntimeError, match="changed since assign"):
+        b.points
+
+
+@needs_gpu
+def test_nothing_is_computed_on_the_cpu(monkeypatch):
+    def no(*a, **k):
+        raise AssertionError("ran on the CPU")
+
+    from shufflesnap import api
+
+    for name in ("normalize_points", "initial_assignment", "run_schedule"):
+        monkeypatch.setattr(api, name, no)
+    r = ss.assign(P)
+    assert r.config["device"] == "gpu" and not {"index", "lattice", "centers"} & set(r.grid.__dict__)
+
+
+@needs_gpu
+def test_bad_points_raise_the_same_errors():
+    for X in (np.where(np.arange(10000).reshape(5000, 2) == 7, np.nan, P), np.where(np.arange(10000).reshape(5000, 2) == 7, np.inf, P)):
+        with pytest.raises(ValueError, match="NaN or infinite"):
+            ss.assign(X)
+    for X in (np.zeros(4), np.zeros((4, 3))):
+        with pytest.raises(ValueError, match="shape"):
+            ss.assign(X)
+    with pytest.raises(ValueError, match="mode"):
+        ss.assign(P, normalize="other")
+
+
+FORK = """
+import multiprocessing as mp, numpy as np, shufflesnap as ss
+P = np.random.default_rng(0).normal(size=(5000, 2))
+def f(seed):
+    r = ss.assign(P, seed=seed)
+    return r.config["device"], r.cost
+if __name__ == "__main__":
+    a = f(0)
+    with mp.get_context("fork").Pool(2) as p:
+        b = p.map_async(f, [0, 0]).get(timeout=60)
+    assert a[0] == "gpu" and b[0] == b[1] and b[0][0] == "cpu" and abs(b[0][1] / a[1] - 1) < 0.02, (a, b)
+"""
+
+
+@needs_gpu
+def test_forked_workers_use_the_cpu(tmp_path):
+    (tmp_path / "fork.py").write_text(FORK)
+    r = subprocess.run([sys.executable, str(tmp_path / "fork.py")], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr

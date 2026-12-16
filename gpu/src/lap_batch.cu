@@ -148,6 +148,9 @@ extern "C" int ssgpu_lap(const float* P, const float* Q, int64_t batch, int32_t 
         cudaEventDestroy(e0), cudaEventDestroy(e1);
         if (!out_on_device) CK(cudaMemcpy(out, dO, np * sizeof(int), cudaMemcpyDeviceToHost));
         return 0;
+    } catch (const std::invalid_argument& e) {
+        snprintf(err, errlen, "%s", e.what());
+        return 2;
     } catch (const std::exception& e) {
         snprintf(err, errlen, "%s", e.what());
         return 1;

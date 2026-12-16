@@ -176,3 +176,13 @@ def test_errors():
     for args, kw in cases[:-1]:
         with pytest.raises(ValueError):
             sg.assign(*args, **kw)
+
+
+def test_rank_of_cells():
+    for h, w in ((1, 9), (6, 9)):
+        for last_row_only in (True, False):
+            m = np.random.default_rng(0).random((h, w)) < 0.5
+            if last_row_only:
+                m[:-1] = True
+            f = m.ravel()
+            assert (sg.Grid(w, h, m).rank.ravel() == np.where(f, np.cumsum(f) - 1, -1)).all()

@@ -688,6 +688,7 @@ NB_MODULE(_core, m) {
     m.def("assignment_cost", &assignment_cost, "P"_a, "C"_a, "pos"_a, "threads"_a = 0);
     m.def("list_windows", &list_windows, "grid"_a, "sx"_a, "sy"_a, "window"_a, "ox"_a, "oy"_a);
     m.def("max_threads", &max_threads);
+    max_threads();  // registers the check for forked processes on macOS
     m.def("dual_prices", &dual_prices, "P"_a, "grid"_a, "C"_a, "v"_a, "pos"_a, "subset"_a, "eps"_a = 0.0,
           "max_viol"_a = 0, "block"_a = 8, "threads"_a = 0);
     m.def("dual_bound", &dual_bound, "P"_a, "grid"_a, "C"_a, "v"_a, "pos"_a, "eps"_a = 0.0, "max_viol"_a = 0,

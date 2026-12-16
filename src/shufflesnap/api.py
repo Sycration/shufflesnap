@@ -6,12 +6,13 @@ import math
 import time
 import warnings
 from dataclasses import dataclass, field
+from functools import partial
 
 import numpy as np
 
 from . import _core, _gpu
 from .grid import Grid
-from .normalize import normalize_points
+from .normalize import MODES, normalize_points
 
 __all__ = [
     "assign",
@@ -240,7 +241,7 @@ class Result:
 
     @property
     def xy(self) -> np.ndarray:
-        return self.grid.lattice[self.cell]
+        return self.grid.xy(self.cell)
 
     @property
     def mean_sq_displacement(self) -> float:
@@ -250,12 +251,41 @@ class Result:
         return {c: self.trace[:, i] for i, c in enumerate(TRACE_COLUMNS)}
 
 
+def _sample(P):
+    return P[::max(1, len(P) // 1024)].copy()
+
+
+def _normalize_later(P, grid, mode, sample):
+    if not np.array_equal(_sample(P), sample):
+        raise RuntimeError("Result.points is computed from the input array when it is first read, and that array has "
+                           "changed since assign(); read it earlier, or pass assign() a copy")
+    return normalize_points(P, grid, mode)
+
+
+class _Points:
+    """``Result.points``: an array, or the function that makes it, called on the first read."""
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        v = obj.__dict__["points"]
+        if callable(v):
+            v = obj.__dict__["points"] = v()
+        return v
+
+    def __set__(self, obj, value):
+        obj.__dict__["points"] = value
+
+
+Result.points = _Points()  # after @dataclass, which would take it for a default value
+
+
 def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normalize: str = "bbox", init="random",
            seed: int = 0, window: int | None = None, schedule=None, ratio: float | None = None, start_stride=None,
            rounds_per_stride: int = 1,
            final_rounds=None, offsets=None, time_budget=None, threads: int = 0, skip_clean: bool = True,
            tol_rel: float = 1e-12, snapshots: bool = False, solver: str = "geometric", exact: bool = False,
-           exact_time_limit: float | None = None, device: str = "cpu") -> Result:
+           exact_time_limit: float | None = None, device: str = "auto") -> Result:
     """Assign every point to its own grid cell, minimizing total squared displacement.
 
     Parameters
@@ -299,15 +329,15 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
         Seconds after which the exact phase stops and returns its last complete
         assignment (the ShuffleSnap result if it has none yet) with a valid lower
         bound, usually with ``certified=False``.
-    device : {"cpu", "gpu", "auto"}
-        ``"gpu"`` runs the window solves on an NVIDIA GPU with the ``shufflesnap-gpu``
-        package (``pip install "shufflesnap[gpu]"``).  Windows of 5, 8, 12 and 16 cells are
-        available, so all presets are; ``time_budget``, ``snapshots``, ``tol_rel`` and other
-        ``solver`` values are not.  The random start is another permutation than the CPU's, so
-        the result is different but equally good.  ``trace`` stays empty.  ``"auto"`` uses
-        the GPU when there is one and the options allow it, and the CPU otherwise;
-        ``Result.config["device"]`` says which.  With ``exact=True`` the exact phase still runs
-        on the CPU.
+    device : {"auto", "gpu", "cpu"}
+        ``"auto"`` (the default) uses the GPU if the ``shufflesnap-gpu`` package is installed
+        (``pip install "shufflesnap[gpu]"``), there is a GPU it can use and the options allow it,
+        and the CPU otherwise; ``Result.config["device"]`` says which.  ``"gpu"`` raises an error
+        that says what is missing instead.  The GPU has windows of 5, 8, 12 and 16 cells, so all
+        presets; ``time_budget``, ``snapshots``, ``tol_rel`` and other ``solver`` values need the
+        CPU.  Its random start is another permutation than the CPU's, so the result is different
+        but equally good: pass ``"cpu"`` for the same result on every machine.  On the GPU
+        ``trace`` stays empty, and with ``exact=True`` the exact phase still runs on the CPU.
     """
     if device not in ("cpu", "gpu", "auto"):
         raise ValueError("device must be 'cpu', 'gpu' or 'auto'")
@@ -321,16 +351,20 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
     if schedule is None:
         schedule = cfg["schedule"]
     ratio = cfg["ratio"] if ratio is None else float(ratio)
+    if normalize not in MODES:
+        raise ValueError(f"mode must be one of {MODES}")
     if not isinstance(points, np.ndarray) and (hasattr(points, "__cuda_array_interface__") or getattr(points, "is_cuda", False)):
         raise TypeError("points must be in host memory; shufflesnap_gpu.assign takes device arrays directly")
-    P = np.asarray(points, dtype=np.float64)
+    P = np.asarray(points)
+    if P.dtype != np.float32:  # exact as float64; the GPU takes it as it is
+        P = np.asarray(P, dtype=np.float64)
+    if P.ndim != 2 or P.shape[1] != 2:
+        raise ValueError("points must have shape (n, 2)")
     N = P.shape[0]
     if grid is None:
         grid = Grid.for_count(N)
     if N > grid.n_cells:
         raise ValueError(f"{N} points do not fit into {grid.n_cells} cells")
-    Pn = normalize_points(P, grid, normalize)
-    t_norm = time.perf_counter()
     stages = build_schedule(grid.width, grid.height, window, schedule, start_stride, rounds_per_stride, final_rounds,
                             ratio)
     gpu = gpu_info = None
@@ -344,21 +378,31 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
                     raise
         elif device == "gpu":
             raise ValueError(f"not available on the GPU: {why_not}")
-    on_device = gpu is not None and isinstance(init, str) and init == "random"
-    pos = None if on_device else initial_assignment(Pn, grid, init, seed)
-    t_init = time.perf_counter()
-    remaining = None if time_budget is None else max(0.0, float(time_budget) - (t_init - t_start))
     snaps = []
-    if gpu is not None:
+    if gpu is not None:  # the engine normalizes the points, draws the random start and sums the cost
+        Pn = partial(_normalize_later, P, grid, normalize, _sample(P))
+        t_norm = time.perf_counter()
+        pos = None
+        if not (isinstance(init, str) and init == "random"):
+            Pn = Pn()
+            t_norm = time.perf_counter()
+            pos = initial_assignment(Pn, grid, init, seed)
+        t_init = time.perf_counter()
         try:
-            pos, finished, gpu_info = _gpu.solve(gpu, Pn, grid, pos, seed, window, stages, offsets, skip_clean)
+            pos, cost, finished, gpu_info = _gpu.solve(gpu, P, grid, normalize, pos, seed, window, stages, offsets,
+                                                       skip_clean)
             trace = np.zeros((0, len(TRACE_COLUMNS)))
-        except MemoryError as e:
+        except (MemoryError, RuntimeError) as e:
             if device == "gpu":
                 raise
             warnings.warn(f"using the CPU: {e}", RuntimeWarning, stacklevel=2)
             gpu = None
-            pos = initial_assignment(Pn, grid, init, seed)
+    if gpu is None:
+        Pn = normalize_points(P, grid, normalize)
+        t_norm = time.perf_counter()
+        pos = initial_assignment(Pn, grid, init, seed)
+        t_init = time.perf_counter()
+        remaining = None if time_budget is None else max(0.0, float(time_budget) - (t_init - t_start))
     if gpu is None and snapshots:
         snaps.append(("start", pos.copy()))
         traces, finished = [], True
@@ -385,7 +429,10 @@ def assign(points, grid: Grid | None = None, *, preset: str = "balanced", normal
     t_ss = time.perf_counter()
     if len(trace):
         trace[:, 0] += t_init - t_start
-    cost = float(_core.assignment_cost(Pn, grid.centers, pos, threads))
+    if exact and gpu is not None:
+        Pn = Pn() if callable(Pn) else Pn
+    if exact or gpu is None:
+        cost = float(_core.assignment_cost(Pn, grid.centers, pos, threads))
     lower_bound = gap = certified = exact_info = None
     if exact:
         from . import exact as _exact

@@ -22,7 +22,7 @@ namespace shufflesnap {
 
 #if !defined(_OPENMP) && defined(__APPLE__)
 // Dispatch does not work in a process that was forked without exec (multiprocessing's "fork"
-// start method); such a process runs on one thread.
+// start method); such a process runs on one thread.  Called when the module is loaded, to register.
 inline std::atomic<bool>& in_forked_child() {
     static std::atomic<bool> forked{false};
     static const int registered = pthread_atfork(nullptr, nullptr, [] { in_forked_child() = true; });

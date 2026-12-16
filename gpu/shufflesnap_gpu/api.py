@@ -76,6 +76,11 @@ class Grid:
         """Cell id of every lattice position, -1 where masked; None when all are usable."""
         if self.mask is None:
             return None
+        if self.mask[:-1].all():  # only the last row is short, as in for_count()
+            r = np.arange(self.mask.size, dtype=np.int32).reshape(self.mask.shape)
+            last = self.mask[-1]
+            r[-1] = np.where(last, r[-1, 0] + np.cumsum(last) - 1, -1)
+            return r
         m = self.mask.ravel()
         return np.where(m, np.cumsum(m, dtype=np.int32) - 1, -1).astype(np.int32)
 

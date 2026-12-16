@@ -109,3 +109,26 @@ def test_geometric_sqrt2_is_decreasing_and_ends_at_one():
     assert sx[0] == 64 and tuple(st[-1]) == (1, 1, -1, 1)
     assert np.all(np.diff(sx) <= 0) and np.all(np.diff(sy) <= 0)
     assert len(st) > len(ss.build_schedule(317, 316))
+
+
+def test_grid_arrays():
+    mask = np.random.default_rng(0).random((7, 9)) < 0.6
+    g = ss.Grid.from_mask(mask, pitch=(2.0, 3.0))
+    changed = mask.copy()
+    mask[:] = True  # the grid keeps its own copy
+    assert g.n_cells == changed.sum() == len(g.lattice) == len(g.centers)
+    assert (g.index[g.lattice[:, 1], g.lattice[:, 0]] == np.arange(g.n_cells)).all() and (g.index[~changed] == -1).all()
+    assert (g.centers == g.lattice * [2.0, 3.0]).all() and g.centers.dtype == np.float64
+    assert g.index.dtype == g.lattice.dtype == np.int32
+
+
+def test_xy_without_lattice():
+    rng = np.random.default_rng(0)
+    last = np.ones((6, 9), bool)
+    last[-1] = rng.random(9) < 0.5
+    for g in (ss.Grid.rectangle(9, 6), ss.Grid.for_count(50), ss.Grid.for_count(3), ss.Grid.from_mask(last),
+              ss.Grid.from_mask(last[-1:]), ss.Grid.from_mask(rng.random((6, 9)) < 0.5)):
+        for dtype in (np.int32, np.int64):
+            cell = rng.permutation(g.n_cells).astype(dtype)
+            a = g.xy(cell)
+            assert (a == g.lattice[cell]).all() and a.dtype == np.int32

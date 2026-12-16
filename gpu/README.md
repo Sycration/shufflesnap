@@ -9,12 +9,12 @@ pip install "shufflesnap[gpu]"
 
 ```python
 import shufflesnap as ss
-res = ss.assign(xy, device="gpu")
+res = ss.assign(xy)   # on the GPU, once this package is installed
 ```
 
 It has two implementations with the same interface: CUDA for NVIDIA GPUs and Metal for Apple silicon.
 
-Used directly, it skips the host-side bookkeeping of the main package and, with CUDA, works on device arrays:
+Used directly, it also works on device arrays (with CUDA), has the `best` preset and solves batches of small matchings:
 
 ```python
 import shufflesnap_gpu as sg

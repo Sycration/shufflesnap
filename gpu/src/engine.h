@@ -1,4 +1,5 @@
-// C interface of the GPU ShuffleSnap engine (see engine.cu).
+// C interface of the GPU ShuffleSnap engine (see engine.cu).  The int functions return 0, 2 for an
+// invalid argument or 1 for any other failure, with the message in err.
 #pragma once
 #include <stdint.h>
 #pragma GCC visibility push(default)

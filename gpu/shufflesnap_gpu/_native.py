@@ -51,6 +51,18 @@ def _load():
     return lib
 
 
+def _after_fork():
+    """In a forked child the parent's GPU connection is unusable, and Metal does not work at all."""
+    global _lock, _ctx, _why
+    _lock = threading.RLock()  # another thread of the parent may have held it
+    if _ctx is not None or APPLE:
+        _ctx, _why = None, "this process was forked from one that had loaded it; use multiprocessing's \"spawn\" start method"
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
+
+
 def context():
     """The process-wide engine on the first visible GPU; created on first use."""
     global _lib, _ctx, _why
@@ -66,6 +78,8 @@ def context():
                 except OSError as e:
                     _why = f"cannot load {_LIB}: {e}"
             if _ctx is None:
+                if "forked" in _why:
+                    raise GPUUnavailable(f"no usable GPU: {_why}")
                 why = _why.rpartition("): ")[2]
                 raise GPUUnavailable(f"no usable Apple GPU: {why}" if APPLE else
                                      f"no usable NVIDIA GPU: {why} (needs a driver for CUDA 12, version 525 or newer)")
@@ -92,17 +106,17 @@ def release():
             _lib.ssgpu_release(_ctx)
 
 
-def _raise(msg):
+def _raise(code, msg):
     if "out of memory" in msg or "out of GPU memory" in msg:
         raise MemoryError(msg)
-    raise (RuntimeError if "cuda" in msg.lower() or "metal" in msg.lower() else ValueError)(msg)
+    raise (ValueError if code == 2 else RuntimeError)(msg)
 
 
 def solve(problem: Problem) -> Outcome:
     with _lock:
         ctx, out, err = context(), Outcome(), C.create_string_buffer(512)
-        if _lib.ssgpu_solve(ctx, C.byref(problem), C.byref(out), err, 512):
-            _raise(err.value.decode())
+        if code := _lib.ssgpu_solve(ctx, C.byref(problem), C.byref(out), err, 512):
+            _raise(code, err.value.decode())
         return out
 
 
@@ -110,6 +124,6 @@ def lap(points, targets, batch, n, window, ordered, one_q, p_dev, q_dev, out, ou
     with _lock:
         context()
         err, sec = C.create_string_buffer(512), C.c_double()
-        if _lib.ssgpu_lap(points, targets, batch, n, window, bool(ordered), one_q, p_dev, q_dev, out, out_dev, C.byref(sec), err, 512):
-            _raise(err.value.decode())
+        if code := _lib.ssgpu_lap(points, targets, batch, n, window, bool(ordered), one_q, p_dev, q_dev, out, out_dev, C.byref(sec), err, 512):
+            _raise(code, err.value.decode())
         return sec.value

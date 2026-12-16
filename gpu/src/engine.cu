@@ -1106,6 +1106,9 @@ int ssgpu_solve(ssgpu_context* g, const ssgpu_problem* pb, ssgpu_result* out, ch
             try { solve(); } catch (...) { g->release(); throw; }
         }
         return 0;
+    } catch (const std::invalid_argument& e) {
+        snprintf(err, errlen, "%s", e.what());
+        return 2;
     } catch (const std::exception& e) {
         snprintf(err, errlen, "%s", e.what());
         return 1;

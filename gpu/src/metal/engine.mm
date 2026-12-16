@@ -462,6 +462,9 @@ int ssgpu_solve(ssgpu_context* g, const ssgpu_problem* pb, ssgpu_result* out, ch
                 try { solve(); } catch (...) { g->release(); throw; }
             }
             return 0;
+        } catch (const std::invalid_argument& e) {
+            snprintf(err, errlen, "%s", e.what());
+            return 2;
         } catch (const std::exception& e) {
             snprintf(err, errlen, "%s", e.what());
             return 1;
@@ -506,6 +509,9 @@ int ssgpu_lap(const float* P, const float* Q, int64_t batch, int32_t n, int32_t 
             if (gpu_seconds) *gpu_seconds = sec;
             copy(out, dO, np * sizeof(int));
             return 0;
+        } catch (const std::invalid_argument& e) {
+            snprintf(err, errlen, "%s", e.what());
+            return 2;
         } catch (const std::exception& e) {
             snprintf(err, errlen, "%s", e.what());
             return 1;

@@ -115,33 +115,42 @@ each), `balanced` is within 0.002% of the optimum. Where ShuffleSnap is weakest:
 
 ## On a GPU
 
-```python
-res = ss.assign(xy, device="gpu")    # or "auto": the GPU if there is a usable one, else the CPU
-res.config["device"]
+```bash
+pip install "shufflesnap[gpu]"
 ```
 
-`pip install "shufflesnap[gpu]"` adds the package `shufflesnap-gpu`, which runs the same algorithm and presets on
+With the extra installed, `ss.assign(xy)` runs on the GPU if there is one it can use: the same algorithm and presets, in the package
+`shufflesnap-gpu`. It works on
 
 - an NVIDIA GPU, under Linux x86-64 or WSL2: Pascal (GTX 10 series) or newer with driver 525 or newer, no CUDA toolkit needed;
 - an Apple silicon GPU (M1 or newer), from macOS 13.
+
+```python
+res = ss.assign(xy)                  # device="auto": the GPU if possible, else the CPU
+res.config["device"]                 # "gpu" or "cpu"
+ss.assign(xy, device="gpu")          # an error that says what is missing, instead of the CPU
+ss.assign(xy, device="cpu")          # the same result on every machine
+```
 
 Times with the default preset on uniform random points:
 
 | points | RTX 5090 | i9-12900KS (CPU) | M4 Max GPU (40 cores) | M4 Max CPU (16 cores) |
 |---|---|---|---|---|
-| 10,000 | 1.4 ms | 17 ms | 3 ms | 16 ms |
-| 100,000 | 9 ms | 120 ms | 10 ms | 124 ms |
-| 1 million | 84 ms | 1.5 s | 77 ms | 1.5 s |
-| 10 million | 0.9 s | 23 s | 0.9 s | 23 s |
+| 10,000 | 0.6 ms | 17 ms | 1.8 ms | 16 ms |
+| 100,000 | 1.8 ms | 120 ms | 5 ms | 124 ms |
+| 1 million | 8.3 ms | 1.5 s | 35 ms | 1.5 s |
+| 10 million | 97 ms | 23 s | 0.41 s | 23 s |
 
-From a million points on, most of the GPU columns' time on the RTX 5090, and half of it on the M4 Max, is spent on the CPU,
-outside the engine (which takes 8.5 ms and 35 ms for a million).
+The first GPU solve of a process takes longer (0.3 s on the RTX 5090 machine, to start CUDA).
 
 Costs match the CPU's to within 0.1% on average (`balanced` and `quality`, 100,000 and 1 million points), but the assignments are
 not identical, because the random start is a different permutation. Windows
 of 5, 8, 12 and 16 cells are available. `time_budget`, `snapshots`, `tol_rel` and the other window
-solvers are CPU only, and `trace` is empty. With `exact=True` the exact phase still runs on the CPU.
-`shufflesnap_gpu.assign` is the engine itself: it has less overhead and, on NVIDIA GPUs, takes CuPy and PyTorch arrays. See
+solvers are CPU only, so they select the CPU. After a GPU solve `trace` is empty, and `res.points` is computed
+from your array when you first read it, so read it before you change that array. With `exact=True` the exact phase still runs on the CPU.
+The engine keeps its GPU memory for the next call; `shufflesnap_gpu.release()` frees it. Processes forked from one that has used
+the GPU run on the CPU; with the "spawn" start method they use the GPU.
+`shufflesnap_gpu.assign` is the engine itself and, on NVIDIA GPUs, takes CuPy and PyTorch arrays. See
 [gpu/README.md](https://github.com/kylemcdonald/shufflesnap/blob/main/gpu/README.md).
 
 ## Grids

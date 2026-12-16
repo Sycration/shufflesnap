@@ -5,13 +5,15 @@ usable cell.  Lattice position ``(x, y)`` means column ``x`` and row ``y``; cell
 enumerate the usable positions in row-major order.  Cell centers default to the
 integer lattice coordinates, so one grid unit equals one cell pitch.  A different
 ``pitch`` gives anisotropic cells (for example 4:3 thumbnails) without changing the
-lattice topology used by the solver.
+lattice topology used by the solver.  The per-cell arrays (``index``, ``lattice``,
+``centers``) are made when they are first read; the GPU engine does not need them.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 
@@ -22,29 +24,40 @@ __all__ = ["Grid"]
 class Grid:
     mask: np.ndarray
     pitch: tuple = (1.0, 1.0)
-    index: np.ndarray = field(init=False, repr=False)
-    lattice: np.ndarray = field(init=False, repr=False)
-    centers: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
-        mask = np.ascontiguousarray(np.asarray(self.mask, dtype=bool))
+        mask = np.array(self.mask, dtype=bool, order="C")  # a copy: the arrays below are made from it later
         if mask.ndim != 2 or mask.shape[0] < 1 or mask.shape[1] < 1:
             raise ValueError("mask must be a non-empty 2D array (height, width)")
         if not mask.any():
             raise ValueError("mask has no usable cells")
-        ys, xs = np.nonzero(mask)  # row-major order
-        index = np.full(mask.shape, -1, dtype=np.int32)
-        index[ys, xs] = np.arange(len(xs), dtype=np.int32)
-        lattice = np.stack([xs, ys], axis=1).astype(np.int32)
         px, py = float(self.pitch[0]), float(self.pitch[1])
         if not (px > 0 and py > 0):
             raise ValueError("pitch must be positive")
-        centers = np.ascontiguousarray(lattice * np.array([px, py]), dtype=np.float64)
         object.__setattr__(self, "mask", mask)
         object.__setattr__(self, "pitch", (px, py))
-        object.__setattr__(self, "index", index)
-        object.__setattr__(self, "lattice", lattice)
-        object.__setattr__(self, "centers", centers)
+
+    @cached_property
+    def index(self) -> np.ndarray:
+        """Cell id of every lattice position, ``(height, width)`` int32, -1 where unusable."""
+        index = np.full(self.mask.shape, -1, dtype=np.int32)
+        index[self.mask] = np.arange(self.n_cells, dtype=np.int32)  # row-major order
+        return index
+
+    @cached_property
+    def lattice(self) -> np.ndarray:
+        """Column and row of every cell, ``(n_cells, 2)`` int32."""
+        ys, xs = np.nonzero(self.mask)
+        return np.stack([xs, ys], axis=1).astype(np.int32)
+
+    @cached_property
+    def centers(self) -> np.ndarray:
+        """Coordinates of every cell, ``(n_cells, 2)`` float64."""
+        return np.ascontiguousarray(self.lattice * np.array(self.pitch), dtype=np.float64)
+
+    @cached_property
+    def n_cells(self) -> int:
+        return int(np.count_nonzero(self.mask))
 
     # ------------------------------------------------------------------ builders
     @classmethod
@@ -156,9 +169,17 @@ class Grid:
     def height(self) -> int:
         return int(self.mask.shape[0])
 
-    @property
-    def n_cells(self) -> int:
-        return int(self.lattice.shape[0])
+    def xy(self, cell) -> np.ndarray:
+        """Column and row of the given cells: ``lattice[cell]``, without making ``lattice`` if possible."""
+        if "lattice" in self.__dict__ or not self.mask[:-1].all():
+            return self.lattice[cell]
+        cell = np.asarray(cell)  # full rows, except maybe the last
+        out = np.empty(cell.shape + (2,), dtype=np.int32)
+        np.floor_divide(cell, self.width, out=out[..., 1], casting="same_kind")
+        np.subtract(cell, out[..., 1] * self.width, out=out[..., 0], casting="same_kind")
+        last = out[..., 1] == self.height - 1
+        out[last, 0] = np.flatnonzero(self.mask[-1])[out[last, 0]]
+        return out
 
     def __repr__(self) -> str:
         return f"Grid(width={self.width}, height={self.height}, n_cells={self.n_cells}, pitch={self.pitch})"
