@@ -3,8 +3,8 @@
     python build_lib.py [ARCH ...] [OUTPUT.so]
 
 Each ARCH is a GPU architecture to compile for ("80": machine code for compute capability 8.0 and
-later minor versions) or PTX ("ptx80": the driver compiles it for the GPU when the library is
-loaded).  The default covers every generation from Pascal on, and PTX for GPUs that do not exist
+later minor versions; "90:120": machine code for 12.0 made from compute_90 PTX) or PTX ("ptx80": the
+driver compiles it for the GPU when the library is loaded).  The default covers every generation from Pascal on, and PTX for GPUs that do not exist
 yet.  "native" compiles for the GPU in this machine only (quick, for development).
 SHUFFLESNAP_GPU_ARCHS sets the list too.  The compiler is $NVCC, or nvcc on the PATH; the default
 list needs CUDA 12.8 or 12.9 (13 cannot compile for GPUs before Turing).
@@ -19,7 +19,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LIB = HERE / "shufflesnap_gpu" / "libshufflesnap_gpu.so"
-ARCHS = ["60", "70", "80", "89", "90", "100", "120", "ptx120"]
+# CUDA 12.8's compute_100 and compute_120 code for the larger windows runs at half the speed of its
+# compute_90 code on an RTX 5090 (13.5's does not), so the newest GPUs get machine code made from the latter.
+ARCHS = ["60", "70", "80", "89", "90", "90:100", "90:120", "ptx90"]
 
 
 def toolchain():
@@ -43,13 +45,13 @@ def build(archs=None, out=LIB):
     else:
         gen = []
         for a in archs:
-            n = a.replace("ptx", "")
-            gen += ["-gencode", f"arch=compute_{n},code={'compute' if a.startswith('ptx') else 'sm'}_{n}"]
+            virtual, _, real = a.replace("ptx", "").partition(":")
+            gen += ["-gencode", f"arch=compute_{virtual},code={'compute' if a.startswith('ptx') else 'sm'}_{real or virtual}"]
     libc, version = platform.libc_ver()
     if libc == "glibc" and tuple(map(int, version.split("."))) >= (2, 41):
         # its C23 cospi, sinpi and rsqrt clash with the declarations in CUDA 12's headers
         gen += ["-U_GNU_SOURCE", "-D_DEFAULT_SOURCE"]
-    obj_dir = HERE / "build" / "-".join(archs)
+    obj_dir = HERE / "build" / "-".join(archs).replace(":", "_")
     obj_dir.mkdir(parents=True, exist_ok=True)
 
     def compile_one(name):
