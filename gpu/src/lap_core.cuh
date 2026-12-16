@@ -23,7 +23,10 @@ namespace sslap {
 constexpr unsigned ALL = 0xffffffffu, TOP = 0x80000000u;
 #define SS_INL __device__ __forceinline__
 
-SS_INL int laneid() { int l; asm("mov.u32 %0, %%laneid;" : "=r"(l)); return l; }
+// volatile: if the compiler knows that the lane number never changes, it can make two versions of the main
+// loop, for lanes with and without a cell (windows 5 and 12).  The warp then runs split and has to meet
+// again at every reduction; CUDA 12.8 did so for window 5 on Volta to Ada, at 1.5 times the run time.
+SS_INL int laneid() { int l; asm volatile("mov.u32 %0, %%laneid;" : "=r"(l)); return l; }
 // Reductions over the warp, every lane gets the result.  Ampere and later have an instruction for
 // this; before that it takes five shuffles.  The results are the same.
 #if __CUDA_ARCH__ >= 800
