@@ -1,8 +1,5 @@
-build/
-dist/
-*.egg-info/
+/target
+/dist
+/shufflesnap/
 __pycache__/
-*.so
-*.pyd
-.pytest_cache/
-wheelhouse/
+*.pyc

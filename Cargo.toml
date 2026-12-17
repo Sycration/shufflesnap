@@ -1,0 +1,36 @@
+[package]
+name = "shufflesnap"
+description = "Point-to-grid assignment by strided windowed exact reassignment, with a certified exact solver and a GPU engine (Rust port)"
+version = "0.6.0"
+edition = "2024"
+license = "MIT"
+exclude = ["shufflesnap"]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["gpu"]
+# the GPU engine (wgpu: Vulkan, Metal, DirectX 12); not on WebAssembly
+gpu = ["dep:wgpu", "dep:pollster"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "31", optional = true, default-features = false, features = ["wgsl", "vulkan", "metal", "dx12", "std"] }
+pollster = { version = "0.4", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# must equal the version of the wasm-bindgen command that generates the JS glue
+wasm-bindgen = "=0.2.130"
+js-sys = "=0.3.107"
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+naga = { version = "31", features = ["wgsl-in"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = false
